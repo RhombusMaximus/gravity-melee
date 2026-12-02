@@ -5,7 +5,10 @@ unmodified, exported into `assets/` by `tools/build_content.py`) — planet
 graphics, melee sound effects, ship sprites, ProTracker music, the
 animated captain windows, the status panel ship icons, the hyperspace
 nav art (flagship icon + animated sun), the official star definitions
-from tools/map/stars.map, and the full 63-module ProTracker
+from tools/map/stars.map, the playable intro cutscene in v0.56 (the
+intro/title slide PNGs under `assets/cutscene/`, the INTROx.MOD module and
+the verbatim `intro.txt` script replayed by `js/intro.js`), the Starbase
+commander dialogue lines in `js/starbase.js`, and the full 63-module ProTracker
 soundtrack (assets/music/) — is:
 
 **Star Control II content — © Toys for Bob — distributed via

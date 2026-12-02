@@ -280,7 +280,15 @@ Nuottajärvi and Erol Otus.
 > legendary game: Fred Ford, Paul Reiche III."* — `sc2/AUTHORS`
 
 The in-game **[C] CREDITS** screen (title menu) rolls the complete
-credits, extracted verbatim from the UQM tree's `AUTHORS` file.
+credits, extracted verbatim from the UQM tree's `AUTHORS` file. The
+title menu's **[W] WATCH INTRO** (auto-played once per browser the first
+time you visit) replays the **real PC intro cutscene** from Star Control
+II: the original slide art (`intro-*.png`), the original INTROx.MOD music
+and the original `intro.txt` subtitle script, timed exactly as shipped.
+Pressing ESC/Space/clicking skips at any point, ending on the homage
+card: *"an homage to STAR CONTROL II — created by Fred Ford & Paul
+Reiche III, Toys for Bob (1992)"* — attribution that must never be
+weakened.
 
 **All Star Control II content is © Toys for Bob, distributed via The
 Ur-Quan Masters, licensed CC BY-NC-SA 2.5** — see

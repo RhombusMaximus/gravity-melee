@@ -79,6 +79,11 @@
       return;
     }
 
+    if (window.GM.INTRO && GM.state === 'intro') {
+      if (c === 'Escape' || c === 'Space' || c === 'Enter') GM.INTRO.skip();
+      return;
+    }
+
     if (GM.state === 'title') {
       if (c === 'Digit1') enterSelect(GM.MODES[0]);
       else if (c === 'Digit2') enterSelect(GM.MODES[1]);
@@ -91,6 +96,7 @@
       }
       else if (c === 'KeyO') { window.location.href = 'music.html'; }
       else if (c === 'KeyC') { GM.credT0 = GM.clockT || 0; GM.state = 'credits'; }
+      else if (c === 'KeyW' && window.GM.INTRO) { GM.A.stopMusic(); GM.INTRO.begin(); GM.state = 'intro'; }
       return;
     }
 
@@ -128,6 +134,12 @@
   });
 
   window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+  // click/tap anywhere skips the intro (or dismisses the end card)
+  window.addEventListener('pointerdown', () => {
+    if (window.GM.INTRO && GM.INTRO.phase !== 'off') GM.INTRO.skip();
+  });
+
 
   // ---------- possession ----------
   // Squadron control: you are P1's team (first ship of first team) from match
@@ -406,6 +418,8 @@
       else GM.HYPER.update(hdt);
     }
 
+    if (window.GM.INTRO && GM.state === 'intro') GM.INTRO.update(real, now);
+
     const simming = (GM.state === 'play' && !GM.paused) || GM.state === 'victory';
     if (simming) {
       GM.humanShip && (GM.humanShip.humanInput = humanInput());
@@ -446,6 +460,15 @@
 
   function draw(t) {
     GM.clockT = t;
+    // intro cutscene owns both layers
+    if (window.GM.INTRO && (GM.state === 'intro' || (GM.INTRO.phase !== 'off' && GM.state === 'title'))) {
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, GM.WV, GM.WH);
+      g.restore();
+      hg.clearRect(0, 0, GM.VW, GM.VH);
+      GM.INTRO.draw(hg, t * 1000);
+      return;
+    }
     // screenshake (never in victory) — applied to the world layer only
     const sh = GM.state === 'victory' ? 0 : GM.FX.shake;
     g.save();
@@ -525,5 +548,12 @@
   GM.R.init();
   if (GM.A.loadContent) GM.A.loadContent();
   if (GM.preloadSprites) GM.preloadSprites();   // decode SC2 sprites early
+  // first-time visitors: play the SC2 intro once (skip anytime)
+  let seen = null;
+  try { seen = localStorage.getItem('gm_intro_seen'); } catch (e) {}
+  if (!seen && window.GM.INTRO) {
+    GM.state = 'intro';
+    GM.INTRO.begin();
+  }
   requestAnimationFrame(frame);
 })(window.GM);

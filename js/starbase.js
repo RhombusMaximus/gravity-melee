@@ -26,6 +26,10 @@
       ['Try to avoid getting gruesomely killed, Captain.', null],
       ['Bring back lots of minerals, Captain.', null],
       ['Blow up an Ur-Quan for me, Captain.', null],
+      ['Return soon, Captain.', null],
+      ['Farewell, Captain.', null],
+      ['We shall await your return, Captain.', null],
+      ['Be careful out there, Captain.', null],
     ],
     topics: [
       { label: 'How do you do, Commander',
@@ -77,11 +81,82 @@
                 'found on Earth -- often in museums, mislabeled as',
                 "'modern art' -- we have discovered disturbing evidence",
                 'of much more recent visitations.',
-                'In the legitimate `encounters\' the aliens had white',
+                'In the legitimate `encounters\'' + " the aliens had white",
                 'skin, minimal facial features and huge, almond-shaped',
                 'eyes. Ariloulaleelay, almost certainly. We never got',
                 'the chance to confront them about what they did to us',
                 'and why. I wonder if we ever will?'] },
+      // ---- v0.56: more real starbase.txt topics ----
+      { label: 'What of the Ur-Quan?',
+        lines: ['Our enemy is cunning, relentless and possesses technology',
+                'superior to all but perhaps that found aboard your ship.',
+                'The Ur-Quan are born, live and die for one purpose only:',
+                'the subjugation of all other intelligent life in the galaxy.',
+                "They'd probably have an easier time just destroying",
+                'intelligence -- but they are very careful not to use more',
+                "force than is necessary. I'd sure like to know what made",
+                'those wormy bastards as twisted as they are, Captain.'] },
+      { label: 'Who are the Syreen?',
+        lines: ['Most raw recruits saw the Syreen as nothing more than warm,',
+                'breathing pin-ups. Warm they are, and yes, they do breathe',
+                'most magnificently -- but Captain, they are far more than',
+                'simple joy units. Their history shows that the Syreen',
+                'established and maintained a peaceful culture from their',
+                'Bronze Age through their discovery of starflight. Before',
+                'their planet was destroyed in a horrible cataclysm, their',
+                'world was an Eden.'] },
+      { label: 'How was the War lost?',
+        lines: ['Over the following ten years there were many great battles',
+                'between the combined Alliance starfleet and the Ur-Quan',
+                'and their Hierarchy of Battle Thralls. Then, in 2134, a',
+                'dramatic shift in the balance of power took place --',
+                'our fleets were pushed back from the Indi-Mira line to',
+                'beyond Raynet. When Ceres Station fell to the Hierarchy',
+                'we knew we were beaten, but we fought on anyway. Three',
+                'days later the Ur-Quan vaporized our last remaining',
+                "laser-forts on the moon. We'd lost the War, Captain,",
+                "and we knew it -- and that's why if you check any of our",
+                "most recent maps, you won't find Buenos Aires."] },
+      { label: 'After the surrender?',
+        lines: ['After the UN submitted their formal surrender, we were',
+                'given a week to decide the nature of our servitude.',
+                'When all the votes were tallied, Earth had chosen not to',
+                'fight for the Ur-Quan -- we had become a fallow slave',
+                'world. Then the Ur-Quan broadcast an odd message: all',
+                'objects of human construction more than 500 years old',
+                'were `to be abandoned\'. The flaming rain lasted 40',
+                'hellish hours. In those two days, we lost most of the',
+                'history of Mankind.'] },
+      { label: 'What of the Precursors?',
+        lines: ['Hell, you probably know more about them than I do, but',
+                'here goes... about 200,000 years ago, when our great-to-',
+                'the-nth-grandparents were just starting to play with',
+                'stone knives and bearskins, a starfaring species suddenly',
+                'appeared on the galactic scene and spread like wildfire.',
+                "We've found evidence of their presence just about",
+                'everywhere -- from an orbital platform in Alpha Centauri',
+                'to a stack of DataPlates in a cave on Pluto. They were',
+                'giants, say 5 to 8 meters tall. About three thousand',
+                'years after they made their dramatic appearance, they',
+                'vanished, poof! It took less than a decade to happen.'] },
+      { label: 'Any word on other aliens?',
+        lines: ["That all depends on whom you meet, doesn't it, Captain?",
+                'Well, in all seriousness, if you encounter the Ilwrath,',
+                'VUX, Androsynth, or other Hierarchy battle thralls, I',
+                "wouldn't hold out much hope for a peaceful encounter.",
+                'So if you feel you have the advantage, attack! The',
+                "resources you will scavenge from the enemies' wreckage",
+                'are well worth the effort. If you can find Alliance races',
+                'who are in a position to help us then you MUST convince',
+                'them to join with us! Their assistance may be crucial',
+                'to our success.'] },
+      { label: 'How does the battle fare?',
+        lines: ['I hope the battle fares well, Captain. So far, the',
+                "Ur-Quan have been content to garrison Earth and its",
+                'neighbors -- but the moment you flew that Precursor',
+                'factory ship out of the Vela system, the war began',
+                'again. Every ship you burn in melee weakens the',
+                "Hierarchy's hold on this sector. Keep it up."] },
     ],
     attribution: 'Star Control II \u2014 Fred Ford & Paul Reiche III / Toys for Bob',
   };
@@ -93,12 +168,17 @@
 
   C.open = () => {
     C.active = { t: 0, sel: -1, lines: S.opening.slice(), mode: 'intro' };
-    // (the orbit theme keeps playing; GM.CONTENT.mods ships battle/hyper/orbit)
+    // v0.56: the Commander Hayes comm theme (comm-commander.mod) replaces
+    // the orbit theme while we talk; orbit resumes on close.
+    if (GM.A && GM.A.stopExternal) GM.A.stopExternal();
+    if (GM.A && GM.A.playMod) GM.A.playMod('comm-commander.mod', { loop: true });
     if (GM.A && GM.A.SND && GM.A.SND.ui) GM.A.SND.ui();
   };
 
   C.close = () => {
     C.active = null;
+    if (GM.A && GM.A.stopExternal) GM.A.stopExternal();
+    if (GM.A && GM.A.startMusic) GM.A.startMusic('orbit');
   };
 
   C.pick = (n) => {
@@ -230,16 +310,20 @@
       g.fillText(ln, TX + 14, TY + 24 + i * 17);
     });
 
-    // topic list
+    // topic list — two columns now that the roster is 13 deep
     g.font = 'bold 11px monospace';
     topicRows = [];
+    const rowsPerCol = Math.ceil(S.topics.length / 2);
     S.topics.forEach((tp, i) => {
-      const y = LY + i * 17;
-      const w = TW * 0.62;
+      const col = Math.floor(i / rowsPerCol);
+      const row = i % rowsPerCol;
+      const cx = TX + 8 + col * TW * 0.46;
+      const y = LY + row * 15;
+      // register a click/keyboard row for this topic
       window.__GmStarbaseRows = topicRows;
-      topicRows.push([i, TX, y - 13, TX + TW, y + 7]);
+      topicRows.push([i, cx - 10, y - 12, cx + TW * 0.44, y + 5]);
       g.fillStyle = i === a.sel ? (GM.TEAMS[0].P) : '#55688a';
-      g.fillText((i === a.sel ? '> ' : '  ') + tp.label, TX + 8, y);
+      g.fillText((i === a.sel ? '>' : ' ') + ' ' + tp.label.slice(0, 24), cx, y);
     });
     g.font = '8px monospace';
     g.fillStyle = '#55688a';

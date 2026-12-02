@@ -297,6 +297,55 @@
       .catch(function () {});
   };
 
+  // stop the external (fetch-rendered) source
+  A.stopExternal = () => {
+    if (A.extSrc) {
+      try { A.extSrc.stop(); } catch (e) {}
+      A.extSrc = null;
+    }
+  };
+
+  // fetch + render + play a full module from assets/music by filename,
+  // outside the pre-rendered CONTENT.mods set (comm/cutscene themes).
+  // {loop} loops the track with its own loopStart; resolves when playing.
+  A.playMod = (file, opts = {}) => {
+    A.stopExternal();
+    A.stopMusic();
+    if (!window.ProTracker) return Promise.resolve(false);
+    return fetch('assets/music/' + file)
+      .then((r) => r.arrayBuffer())
+      .then((ab) => {
+        const mod = ProTracker.parse(new Uint8Array(ab));
+        const out = ProTracker.render(mod, { sampleRate: 44100, loops: 1 });
+        const ctx = A.ensure();
+        if (!ctx) return false;
+        const buf = ctx.createBuffer(1, out.pcm.length, out.sampleRate);
+        buf.copyToChannel(out.pcm, 0);
+        return new Promise((res) => {
+          const start = () => {
+            const src = ctx.createBufferSource();
+            src.buffer = buf;
+            if (opts.loop && out.loopStart) {
+              src.loop = true;
+              src.loopStart = out.loopStart;
+              src.loopEnd = buf.duration;
+            }
+            const g2 = ctx.createGain();
+            g2.gain.value = A.muted ? 0 : 0.7;
+            src.connect(g2);
+            g2.connect(A.master);
+            src.start();
+            A.extSrc = src;
+            res(true);
+          };
+          if (ctx.state === 'suspended') {
+            ctx.resume().then(start).catch(() => res(false));
+          } else start();
+        });
+      })
+      .catch(() => Promise.resolve(false));
+  };
+
   A.SND = {
     laser:   () => { tone(880, 0.07, 'square', 0.10, 0.4); },
     pellet:  () => { tone(700, 0.05, 'square', 0.08, 0.5); },
