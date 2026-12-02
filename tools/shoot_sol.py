@@ -59,7 +59,12 @@ async def main():
           H.ship.spd = 0;
         }''')
         await page.wait_for_timeout(700)
-        await page.screenshot(path=str(OUT / 'v055-saturn-ring.png'))
+        # ring/bound must hold at every zoom level — capture three
+        for zs, fn in [(0.12, 'v0552-saturn-z012.png'), (0.26, 'v0552-saturn-z026.png'), (0.9, 'v0552-saturn-z090.png')]:
+            await page.evaluate('GM.HYPER.z2d = ' + str(zs))
+            await page.wait_for_timeout(300)
+            await page.screenshot(path=str(OUT / fn))
+        await page.evaluate('GM.HYPER.z2d = 0.26')
 
         # --- Earth: slave shield ring + Luna in the 3D inset ---
         await page.evaluate('''() => {

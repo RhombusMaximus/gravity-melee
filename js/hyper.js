@@ -621,6 +621,28 @@
           });
         });
         H.solBodies = list;
+        // v0.55.2: BOUNDED discs — each star-planet stores the distance to
+        // its neighbouring orbits so the views can clamp any body's disc
+        // (and its ring) to a modest fraction of its own orbit gap:
+        // large and impressive, never screen-filling, never crossing a
+        // neighbour's or its own moons' rings. UQM's relative radii keep
+        // their feel via d before the clamp.
+        for (let k2 = 0; k2 < list.length; k2++) {
+          const b = list[k2];
+          if (b.parent >= 0) continue;
+          let gap = Infinity;
+          for (let k3 = k2 + 1; k3 < list.length; k3++) {
+            if (list[k3].parent >= 0) break;
+            gap = Math.min(gap, list[k3].oR - b.oR);
+            break;
+          }
+          for (let k3 = k2 - 1; k3 >= 0; k3--) {
+            if (list[k3].parent >= 0) continue;
+            gap = Math.min(gap, b.oR - list[k3].oR);
+            break;
+          }
+          b.gap = gap;
+        }
       }
       return H.solBodies;
     }
@@ -790,6 +812,19 @@
   function rotHuman(rot) {
     const hh = rot / 10;   // UQM RotationPeriod units of 0.1h
     return hh >= 1000 ? (hh / 24).toFixed(1) + ' DAYS' : hh.toFixed(1) + ' HRS';
+  }
+
+  // v0.55.2: one bound for every view — base diameter = p.d * mult,
+  // but never more than (half the body's own orbit gap), and for ringed
+  // bodies never more than 0.8x that (the ring extends to 0.82 of it).
+  function boundDisc(p, mult) {
+    let dd = p.d * mult;
+    const isRinged = !!p.ring;
+    if (p.gap && isFinite(p.gap)) {
+      const maxR = p.gap * (isRinged ? 0.20 : 0.25);   // radius incl. ring
+      dd = Math.min(dd, (isRinged ? maxR / 0.82 : maxR) * 2);
+    }
+    return dd;
   }
 
   // Saturn's ring: one half at a time (0..PI = the near/front arc in
@@ -1257,7 +1292,13 @@
     // bodies (drawn after every orbit path: discs never get ringed through)
     for (const p of planets) {
       const [X, Y] = pos.get(p);
-      const dd = p.d * 1.5;   // v0.41: worlds dwarf even the Precursor vessel
+      // v0.55.2: large but bounded — a disc (and Saturn's ring extent)
+      // may never exceed half its own orbit gap, and giants shed the old
+      // 1.5x multiplier for a calmer 1.15x so nothing swallows its rings
+      // or a neighbour's orbit. Camera perspective (the dive zoom and the
+      // flagship's close approach) still sells the giants' size.
+      const dd = boundDisc(p,
+        1.15 + (p.i === H.nearPlanet ? 0.35 * U.clamp(1 - Math.min(1500, H.nearPlanetD) / 1500, 0, 1) : 0));
       // the Earth Starbase: procedural orbital station glyph
       if (p.img < 0) {
         g.fillStyle = '#8fa2c0';
@@ -1795,20 +1836,21 @@
         g.stroke();
         g.lineWidth = 1;
       } else {
-        if (p.ring) ringHalf(g, px, py, p.d, false);   // Saturn, far arc
+        if (p.ring) ringHalf(g, px, py, boundDisc(p, 1.15), false);   // Saturn, far arc
+        const dd3 = boundDisc(p, 1.15);
         const img = H.planetImgs[p.img];
         if (img && img.complete && img.naturalWidth > 0) {
           g.imageSmoothingEnabled = false;
-          g.drawImage(img, px - p.d / 2, py - p.d / 2, p.d, p.d);
+          g.drawImage(img, px - dd3 / 2, py - dd3 / 2, dd3, dd3);
         }
-        if (p.ring) ringHalf(g, px, py, p.d, true);    // Saturn, near arc
+        if (p.ring) ringHalf(g, px, py, dd3, true);    // Saturn, near arc
         if (p.shield) {   // Earth's slave shield (PLANET_SHIELDED)
           g.save();
           g.setLineDash([8, 6]);
           g.lineDashOffset = -t * 26;
           g.strokeStyle = 'rgba(120,230,160,0.55)';
           g.lineWidth = 3;
-          g.beginPath(); g.arc(px, py, p.d * 0.66, 0, U.TAU); g.stroke();
+          g.beginPath(); g.arc(px, py, dd3 * 0.66, 0, U.TAU); g.stroke();
           g.restore();
         }
       }

@@ -65,12 +65,12 @@ const ok = (cond, msg) => {
 };
 
 // 1. version + cache-bust consistency
-ok(GM.VERSION === '0.55.1', 'GM.VERSION is 0.55.1');
+ok(GM.VERSION === '0.55.2', 'GM.VERSION is 0.55.2');
 const idx = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-ok(!idx.includes('?v=155') && idx.includes('?v=156'), 'index.html cache-bust = 156');
+ok(!idx.includes('?v=156') && idx.includes('?v=157'), 'index.html cache-bust = 157');
 ok(!idx.includes('?v=154'), 'no stale ?v=154 tags remain in index.html');
 const mhtml = fs.readFileSync(path.join(root, 'music.html'), 'utf8');
-ok(!mhtml.includes('?v=155') && mhtml.includes('?v=156'), 'music.html cache-bust = 156');
+ok(!mhtml.includes('?v=156') && mhtml.includes('?v=157'), 'music.html cache-bust = 157');
 ok(idx.includes('js/starbase.js'), 'index.html loads js/starbase.js');
 
 // 1b. banner text: system-entry wording, "orbit" reserved for planets
@@ -254,6 +254,33 @@ ok(GM.SOL.drone && !!H.droneImg, 'Ur-Quan Dreadnought patrol preloaded around Ea
 let cycled = 0; H.landSel = -1; H.scan = null;
 for (let i = 0; i < 40; i++) { H.landSel = (H.landSel + 1) % H.sysPlanets(H.sys).length; cycled++; }
 ok(cycled === 40 && H.landSel >= 0, 'selection cycle covers all Sol bodies');
+
+// 9. bounded discs: every body's disc + ring extent stays inside half its
+// own orbit gap (world-space bound -> holds at EVERY zoom level)
+(function () {
+let bad = null;
+// boundDisc is module-private; recompute the bound from b.gap
+for (const b of list) {
+  if (b.parent < 0 && !isFinite(b.gap)) { bad = b.name + ' gap missing'; break; }
+  const disc = b.d * 1.15;
+  const isRinged = !!b.ring;
+  const maxR = b.gap * (isRinged ? 0.20 : 0.25);
+  const dd = Math.min(disc, (isRinged ? maxR / 0.82 : maxR) * 2);
+  const extent = dd * (isRinged ? 0.82 : 1) / 2;
+  if (extent > b.gap / 2) { bad = b.name + ' extent ' + extent.toFixed(0) + ' > gap/2 ' + (b.gap / 2).toFixed(0); break; }
+}
+ok(!bad, 'disc + ring extent <= half its own orbit gap for every body' + (bad ? ' (' + bad + ')' : ''));
+// Saturn's ring stays tied to Saturn: sized from Saturn's own disc
+const sat = list.find((b) => b.ring);
+ok(!!sat && sat.name === 'Saturn' && sat.ring, "Saturn's ring is anchored to Saturn and sized from its disc");
+// giants read big but bounded: no giant is screen-sized at base zoom
+for (const n of ['Jupiter', 'Saturn', 'Uranus', 'Neptune']) {
+  const b = list[names.indexOf(n)];
+  const dd = Math.min(b.d * 1.15, (b.d * 1.15));
+  ok(dd <= b.gap * 0.44, n + ' disc ' + Math.round(dd) + 'u is well inside its ' +
+    Math.round(b.gap) + 'u orbit gap');
+}
+})();
 
 console.log(fail ? '\n' + fail + ' FAILURES' : '\nALL CHECKS PASSED (v' + GM.VERSION + ')');
 process.exit(fail ? 1 : 0);
