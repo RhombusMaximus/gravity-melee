@@ -792,6 +792,20 @@
     return hh >= 1000 ? (hh / 24).toFixed(1) + ' DAYS' : hh.toFixed(1) + ' HRS';
   }
 
+  // Saturn's ring: one half at a time (0..PI = the near/front arc in
+  // canvas space) so the ring wraps AROUND the planet disc, never cuts
+  // a straight line through it. Tilt matches the view (-0.4 rad).
+  function ringHalf(g, X, Y, dd, front) {
+    g.strokeStyle = '#c9b26b';
+    g.globalAlpha = 0.75;
+    g.lineWidth = Math.max(2, dd * 0.07);
+    g.beginPath();
+    g.ellipse(X, Y, dd * 0.82, dd * 0.22, -0.4,
+      front ? 0 : Math.PI, front ? Math.PI : U.TAU);
+    g.stroke();
+    g.globalAlpha = 1;
+  }
+
   // ---- procedural sun: calm pulsing corona (v0.55: replaces the strobing
   // truespacesun sprite frames — soft baked core gradient + baked corona
   // rays, slow ~1.8s pulse and a very slow ray-texture rotation) ----
@@ -1222,19 +1236,27 @@
     drawSolSun(g, sunX, sunY, t, 120);
 
     // planets on flat circular orbits (Sol: canonical bodies incl. moons)
+    // v0.55.1: two passes — all ORBIT PATHS first (so no ring line is
+    // drawn over a planet disc), then all bodies in z-order
     const planets = H.sysPlanets(H.sys);
     const isSol = starName(st) === 'Sol';
+    const pos = new Map();   // body -> [X, Y]
     for (const p of planets) {
       const [rx, ry] = H.bodyRel(planets, p, t);
       const px = st[2] + rx, py = st[3] + ry;
+      pos.set(p, [sxOf(px), syOf(py)]);
       if (p.parent < 0) {
         g.strokeStyle = '#1b2438';
         g.globalAlpha = 0.8;
+        g.lineWidth = 1;
         g.beginPath(); g.arc(sunX, sunY, p.oR * z, 0, U.TAU); g.stroke();
         g.globalAlpha = 1;
       }
-      const X = sxOf(px), Y = syOf(py);
-      H.sysScr.push({ i: p.i, x: X, y: Y });
+      H.sysScr.push({ i: p.i, x: sxOf(px), y: syOf(py) });
+    }
+    // bodies (drawn after every orbit path: discs never get ringed through)
+    for (const p of planets) {
+      const [X, Y] = pos.get(p);
       const dd = p.d * 1.5;   // v0.41: worlds dwarf even the Precursor vessel
       // the Earth Starbase: procedural orbital station glyph
       if (p.img < 0) {
@@ -1248,19 +1270,16 @@
         g.moveTo(X, Y - dd / 4); g.lineTo(X, Y + dd / 4);
         g.stroke();
       } else {
+        // Saturn's ring, BEHIND half first (the far arc), so it wraps the
+        // disc instead of cutting through it
+        if (p.ring) ringHalf(g, X, Y, dd, false);
         const pim = H.planetImgs[p.img];
         if (pim && pim.complete && pim.naturalWidth > 0) {
           g.imageSmoothingEnabled = false;
           g.drawImage(pim, X - dd / 2, Y - dd / 2, dd, dd);
         }
-        // Saturn's ring (drawn across the disc)
-        if (p.ring) {
-          g.strokeStyle = '#c9b26b';
-          g.globalAlpha = 0.75;
-          g.lineWidth = Math.max(2, dd * 0.07);
-          g.beginPath(); g.ellipse(X, Y, dd * 0.82, dd * 0.22, -0.4, 0, U.TAU); g.stroke();
-          g.globalAlpha = 1;
-        }
+        // Saturn's ring, FRONT half (the near arc, drawn over the disc)
+        if (p.ring) ringHalf(g, X, Y, dd, true);
         // Earth's slave shield (PLANET_SHIELDED): rotating dashed ring
         if (p.shield) {
           g.save();
@@ -1503,7 +1522,11 @@
       const pp = proj(px, py, st[4]);
       if (!pp) continue;
       const im = p.img >= 0 && H.planetImgs[p.img];
-      const ds = U.clamp(3200 / pp[2], 4, 26);
+      // v0.55.1: world-scaled discs — every body reads clearly in 3D
+      // (d up to 300u on the spread orbits; clamped so a flyby can't
+      // swallow the inset)
+      const scale3 = (FOV * (W / GM.WV)) / Math.max(60, pp[2]);
+      const ds = U.clamp(Math.max(p.d * scale3, 3200 / pp[2]), 5, 60);
       if (im && im.complete && im.naturalWidth > 0) {
         g.imageSmoothingEnabled = false;
         g.drawImage(im, pp[0] - ds / 2, pp[1] - ds / 2, ds, ds);
@@ -1511,7 +1534,7 @@
       if (p.i === H.landSel) {
         g.strokeStyle = '#fff';
         g.lineWidth = 1.5;
-        g.beginPath(); g.arc(pp[0], pp[1], ds * 0.7, 0, U.TAU); g.stroke();
+        g.beginPath(); g.arc(pp[0], pp[1], ds / 2 + 4, 0, U.TAU); g.stroke();
         g.lineWidth = 1;
       }
     }
@@ -1739,24 +1762,28 @@
     drawSolSun(g, CW, CH, t, 150);
 
     // planets: Sol's canonical bodies (planets + moons) or 3..6 seeded discs
+    // v0.55.1: two passes — orbit paths first, then bodies (discs are
+    // never crossed by later orbit lines); Saturn's ring wraps in halves
     H.sysScr = [];
     const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI'];
     const planets = H.sysPlanets(H.sys);
     for (const p of planets) {
       const [rx, ry0] = H.bodyRel(planets, p, t);
       const ry = ry0 * 0.42;                       // slightly tilted orbital plane
-      const px = CW + rx;
-      const py = CH + ry;
-      // orbit path (star-planets only)
+      H.sysScr.push({ i: p.i, x: CW + rx, y: CH + ry });
       if (p.parent < 0) {
         g.strokeStyle = '#1b2438';
         g.globalAlpha = 0.8;
+        g.lineWidth = 1;
         g.beginPath();
         g.ellipse(CW, CH, p.oR, p.oR * 0.42, 0, 0, U.TAU);
         g.stroke();
         g.globalAlpha = 1;
       }
-      H.sysScr.push({ i: p.i, x: px, y: py });
+    }
+    for (const p of planets) {
+      const px = H.sysScr.find((q) => q.i === p.i).x;
+      const py = H.sysScr.find((q) => q.i === p.i).y;
       // the Earth Starbase: procedural orbital station glyph
       if (p.img < 0) {
         g.fillStyle = '#8fa2c0';
@@ -1768,19 +1795,13 @@
         g.stroke();
         g.lineWidth = 1;
       } else {
-        if (p.ring) {   // Saturn's ring
-          g.strokeStyle = '#c9b26b';
-          g.globalAlpha = 0.75;
-          g.lineWidth = Math.max(2, p.d * 0.07);
-          g.beginPath(); g.ellipse(px, py, p.d * 0.82, p.d * 0.22, -0.4, 0, U.TAU);
-          g.stroke();
-          g.globalAlpha = 1;
-        }
+        if (p.ring) ringHalf(g, px, py, p.d, false);   // Saturn, far arc
         const img = H.planetImgs[p.img];
         if (img && img.complete && img.naturalWidth > 0) {
           g.imageSmoothingEnabled = false;
           g.drawImage(img, px - p.d / 2, py - p.d / 2, p.d, p.d);
         }
+        if (p.ring) ringHalf(g, px, py, p.d, true);    // Saturn, near arc
         if (p.shield) {   // Earth's slave shield (PLANET_SHIELDED)
           g.save();
           g.setLineDash([8, 6]);

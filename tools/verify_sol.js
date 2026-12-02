@@ -65,12 +65,12 @@ const ok = (cond, msg) => {
 };
 
 // 1. version + cache-bust consistency
-ok(GM.VERSION === '0.55.0', 'GM.VERSION is 0.55.0');
+ok(GM.VERSION === '0.55.1', 'GM.VERSION is 0.55.1');
 const idx = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-ok(idx.includes('?v=154') === false && idx.includes('?v=155'), 'index.html cache-bust = 155');
+ok(!idx.includes('?v=155') && idx.includes('?v=156'), 'index.html cache-bust = 156');
 ok(!idx.includes('?v=154'), 'no stale ?v=154 tags remain in index.html');
 const mhtml = fs.readFileSync(path.join(root, 'music.html'), 'utf8');
-ok(!mhtml.includes('?v=154'), 'no stale ?v=154 tags in music.html');
+ok(!mhtml.includes('?v=155') && mhtml.includes('?v=156'), 'music.html cache-bust = 156');
 ok(idx.includes('js/starbase.js'), 'index.html loads js/starbase.js');
 
 // 1b. banner text: system-entry wording, "orbit" reserved for planets
@@ -88,6 +88,14 @@ ok(hyperSrc.includes('drawSolSun'), 'procedural sun drawSolSun is in place');
 ok(/1 \+ 0\.035 \* Math\.sin/.test(hyperSrc), 'sun pulse amplitude +-3.5% (small)');
 ok(/U\.TAU \* t \/ 1\.8/.test(hyperSrc), 'sun pulse period ~1.8s (LOW frequency)');
 ok(hyperSrc.includes('rotate(t * 0.05)'), 'corona rays rotate slowly (0.05 rad/s)');
+
+// 1d. ring layering (v0.55.1): orbit paths drawn before discs, Saturn's
+// ring drawn in back/front halves around the disc
+ok(hyperSrc.includes('function ringHalf'), 'ringHalf helper exists (Saturn ring in halves)');
+ok((hyperSrc.match(/ringHalf\(g/g) || []).length >= 4, 'ringHalf used in both system views (2 x back/front)');
+ok(hyperSrc.includes('ORBIT PATHS first'), 'orbit paths render before planet discs');
+ok(hyperSrc.includes('p.d * scale3'), '3D inset planets use world-scaled discs');
+ok(/ds = U\.clamp\(Math\.max\(p\.d \* scale3/.test(hyperSrc), '3D inset disc size clamped safely');
 
 // 2. hyperspace -> dive into Sol + banner state
 const H = GM.HYPER;

@@ -45,6 +45,38 @@ async def main():
         await page.wait_for_timeout(600)
         await page.screenshot(path=str(OUT / 'v055-procedural-sun-system.png'))
 
+        # --- Saturn: ring wraps the disc (2D view + 3D inset bigger discs) ---
+        await page.evaluate('''() => {
+          const H = GM.HYPER;
+          const st = GM.STARS[H.sys];
+          const list = H.sysPlanets(H.sys);
+          const i = list.map(b => b.name).indexOf('Saturn');
+          const b = list[i];
+          const [rx, ry] = H.bodyRel(list, b, H.t);
+          H.landSel = i;
+          H.ship.x = st[2] + rx - 60;
+          H.ship.y = st[3] + ry - 60;
+          H.ship.spd = 0;
+        }''')
+        await page.wait_for_timeout(700)
+        await page.screenshot(path=str(OUT / 'v055-saturn-ring.png'))
+
+        # --- Earth: slave shield ring + Luna in the 3D inset ---
+        await page.evaluate('''() => {
+          const H = GM.HYPER;
+          const st = GM.STARS[H.sys];
+          const list = H.sysPlanets(H.sys);
+          const i = list.map(b => b.name).indexOf('Earth');
+          const b = list[i];
+          const [rx, ry] = H.bodyRel(list, b, H.t);
+          H.landSel = i;
+          H.ship.x = st[2] + rx - 60;
+          H.ship.y = st[3] + ry - 60;
+          H.ship.spd = 0;
+        }''')
+        await page.wait_for_timeout(700)
+        await page.screenshot(path=str(OUT / 'v055-earth-shield-3d.png'))
+
         # --- scan card on Luna ---
         await page.evaluate('''() => {
           const H = GM.HYPER;
