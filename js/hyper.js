@@ -21,6 +21,20 @@
   window.addEventListener('keydown', (e) => {
     k[e.code] = true;
     if (GM.state !== 'hyper') return;
+    // the Starbase dialogue owns all keys while open
+    if (GM.STARBASE && GM.STARBASE.active) return;
+    if (H.scan) {
+      // the scan card owns its keys: ENTER proceeds, ESC returns to orbit
+      if (e.code === 'Enter') { H.scan = null; H.tryLandConfirm(); }
+      else if (e.code === 'Escape') { H.scan = null; }
+      else if (e.code === 'Tab') {
+        const nP = H.sysPlanets(H.sys).length;
+        H.scan = null;
+        H.landSel = (H.landSel + 1) % nP;
+        H.openScan(H.landSel);
+      }
+      return;
+    }
     if (H.land) return;                 // the lander owns all keys while landed
     if (H.dive) {
       if (e.code === 'Escape') H.dive = null;   // abort the plunge
@@ -34,11 +48,13 @@
         H.landSel = H.landSel < 0 ? 0 : (H.landSel + 1) % nP;
         GM.A.SND.ui();
       } else if (e.code === 'Enter') {
-        // 2D system flight: a planet in reach auto-selects, ENTER lands
+        // 2D system flight: a planet in reach auto-selects, ENTER opens
+        // the ANALYZE scan card (confirm there to attempt the landing)
         if (H.view === '2d' && H.nearPlanet >= 0 && H.nearPlanetD < 900) {
           H.landSel = H.nearPlanet;
         }
-        H.tryLand();
+        if (H.landSel < 0) return;
+        H.openScan(H.landSel);
       } else if (e.code === 'Escape') {
         H.sys = null; H.landSel = -1; GM.A.startMusic('hyper');
       } else if (e.code === 'KeyH') { H.help = !H.help; }
@@ -73,7 +89,7 @@
         const dx = p.x - c.x, dy = p.y - c.y, d2 = dx * dx + dy * dy;
         if (d2 < bd) { bd = d2; best = p.i; }
       }
-      if (best >= 0 && best !== H.landSel) { H.landSel = best; GM.A.SND.ui(); }
+      if (best >= 0 && best !== H.landSel) { H.landSel = best; GM.A.SND.ui(); H.openScan(best); }
       return;
     }
     if (!inHyper()) return;
@@ -570,15 +586,27 @@
         }
         const list = [];
         const GAS_IMG = ['redgas', 'ogas', 'ggas', 'bgas'];
+        // ORBIT SPREAD: UQM's orbit radii (EARTH_RADIUS ratios) times our
+        // own re-expansion factor K (GM.SOL.ORBIT_SPREAD = 4) — UQM
+        // compresses these radii for gameplay; K re-expands them so
+        // planet-to-planet flight takes real flagship time, plus a minimum
+        // gap between adjacent orbits so even the inner system needs
+        // several seconds of flying.
+        const K = (GM.SOL.ORBIT_SPREAD || 4);
+        const MIN_GAP = 2200;
+        let prevR = 0;
         GM.SOL.bodies.forEach((def, pi) => {
           // golden-angle orbit spacing; def.ang overrides (Pluto)
           const ang = def.ang !== undefined ? def.ang : 0.8 + pi * 2.399963;
-          const d = Math.min(300, Math.round(90 + def.r * 0.35));
+          const d = Math.min(300, Math.round(90 + def.r * 0.35 * K));
+          let oR = 60 + def.r * K;
+          if (oR < prevR + MIN_GAP) oR = prevR + MIN_GAP;
+          prevR = oR;
           const pl = list.length;   // this planet's index in the flat body list
-          // oR = UQM orbit radius (EARTH_RADIUS*100 units) compressed to the
-          // game's zoom scale — Pluto's radius is DISTANCE, not planet size
+          // oR = UQM orbit radius (EARTH_RADIUS*100 units) re-expanded by
+          // our spread factor — Pluto's radius is DISTANCE, not planet size
           list.push({ i: pi, name: def.name, kind: def.kind, label: def.label,
-            oR: 420 + def.r * 2.05,
+            oR,
             spd: U.clamp(0.30 / Math.sqrt(def.r / 100), 0.02, 0.11),
             phase: ang,
             img: def.gas ? H._kindImg[GAS_IMG[pi - 4]] : H._kindImg[def.kind],
@@ -641,8 +669,198 @@
     if (GM.LANDER.begin(H.sys, H.landSel, nm)) H.land = GM.LANDER.active;
   };
 
-  // ============== the classic 2D hyperspace (main view) ==============
-  // The original game's presentation: a top-down flat starmap the flagship
+  // ---- ENTER in the orbit view ----
+  // select a body -> ANALYZE scan card -> confirm (landing) or back
+  H.scan = null;   // { pi, prof, starName } — the scan card state
+
+  H.openScan = (pi) => {
+    if (H.sys === null || pi < 0 || !GM.LANDER) return;
+    const nm = starName(GM.STARS[H.sys]);
+    const prof = GM.LANDER.profile(nm, pi);
+    if (!prof) return;
+    H.scan = { pi, prof, starName: nm, t: 0 };
+    GM.A.SND.ui();
+  };
+
+  // the old tryLand — now the scan card's CONFIRM action
+  H.tryLandConfirm = () => {
+    const sc = H.scan;
+    const pi = sc ? sc.pi : H.landSel;
+    if (pi < 0 || !GM.LANDER || H.sys === null) return;
+    H.scan = null;
+    const st = GM.STARS[H.sys];
+    const nm = starName(st);
+    const prof = GM.LANDER.profile(nm, pi);
+    if (!prof) return;
+    // scan reports for bodies that refuse a landing (scan.c style card)
+    const scan = (lines) => { H.summary = { t: 0, lines }; GM.A.SND.ui(); };
+    if (prof.station) {
+      // the Earth Starbase: reroute to the Commander dialogue
+      if (GM.STARBASE && GM.STARBASE.open) { GM.STARBASE.open(); return; }
+      scan(['SCAN REPORT — ' + prof.name.toUpperCase(),
+        prof.label.toUpperCase() + ' — NO SURFACE ACCESS',
+        'A LANDED LANDER WOULD BE GREETED BY THE BATTLE THRALL']);
+      return;
+    }
+    if (prof.gas) {
+      scan(['SCAN REPORT — ' + prof.name.toUpperCase(),
+        prof.label.toUpperCase() + ' — NO SOLID SURFACE',
+        'THE LANDER CANNOT SURVIVE A GAS-GIANT DESCENT']);
+      return;
+    }
+    if (prof.shield) {
+      scan(['SCAN REPORT — ' + prof.name.toUpperCase(),
+        'A UR-QUAN SLAVE SHIELD ENCASES THE PLANET',
+        'LANDING REFUSED — NO OPENING IN THE SHIELD']);
+      return;
+    }
+    if (H.landers <= 0) { GM.A.SND.ui(); return; }   // no landers left
+    if (GM.LANDER.begin(H.sys, pi, nm)) H.land = GM.LANDER.active;
+  };
+
+  // ---- the ANALYZE scan card (drawn over the system view) ----
+  function drawScanCard(g, t) {
+    const sc = H.scan;
+    if (!sc) return;
+    const st = GM.STARS[H.sys];
+    const W = GM.WV / 2 + 100, Hh = GM.WH;   // HUD-space card on #hud canvas
+    const cx = GM.VW / 2, cy = GM.VH / 2;
+    const cw = 480, ch = 300;
+    g.fillStyle = 'rgba(3,8,18,0.92)';
+    g.fillRect(cx - cw / 2, cy - ch / 2, cw, ch);
+    g.strokeStyle = '#3fc8ff'; g.lineWidth = 2;
+    g.strokeRect(cx - cw / 2, cy - ch / 2, cw, ch);
+    g.lineWidth = 1;
+    const prof = sc.prof;
+    const solScan = (GM.SOL && GM.SOL.SCAN && GM.SOL.SCAN[prof.name]) || null;
+    g.font = 'bold 13px monospace';
+    g.fillStyle = '#cfe0ff';
+    g.textAlign = 'center';
+    g.fillText('ANALYZE — ' + prof.name.toUpperCase(), cx, cy - ch / 2 + 26);
+    g.font = '9px monospace';
+    g.fillStyle = '#55688a';
+    const STARW = { B: 'BLUE', R: 'RED', G: 'GREEN', Y: 'YELLOW', O: 'ORANGE', W: 'WHITE' };
+    g.fillText('SYSTEM ' + sc.starName.toUpperCase() +
+      '  \u00B7  ' + (STARW[st[5]] || 'STAR CLASS ' + st[5]) + ' STAR', cx, cy - ch / 2 + 42);
+    g.textAlign = 'left';
+    const L = cy - ch / 2 + 66;
+    g.font = '11px monospace';
+    let rowY = L;
+    const row = (label, val, col) => {
+      g.fillStyle = '#8fa2c0';
+      g.fillText(label, cx - cw / 2 + 22, rowY);
+      g.fillStyle = col || '#d4f2ff';
+      g.fillText(String(val), cx - cw / 2 + 130, rowY);
+      rowY += 17;
+    };
+    row('WORLD TYPE', (prof.label || 'UNKNOWN').toUpperCase());
+    row('RADIUS', solScan ? solScan.radius + ' / EARTH = ' + solScan.radius + '%' : '—');
+    row('ATMOSPHERE', solScan ? solScan.atmo : (prof.gas ? 'GAS GIANT — N/A' : 'TRACE'));
+    row('TEMPERATURE', prof.gas ? 'NO SURFACE SCAN'
+      : solScan ? solScan.temp + ' \u00B0C' : prof.temp + ' \u00B0C');
+    row('TECTONICS', prof.gas ? 'N/A'
+      : solScan ? String(solScan.tect) : String(prof.tect));
+    row('ROTATION', solScan ? rotHuman(solScan.rot) : '—');
+    row('WEATHER', prof.gas ? 'N/A'
+      : solScan ? 'RATING ' + solScan.wx : 'RATING ' + prof.wx);
+    let y = L + 9 * 17;
+    g.font = '10px monospace';
+    const note = (txt, col) => { g.fillStyle = col; g.fillText('\u2022 ' + txt, cx - cw / 2 + 22, y); y += 16; };
+    // mineral/life/energy scan summary lines (scan.c style)
+    const mins = prof.minerals && prof.minerals.length ? prof.minerals.length : 0;
+    if (solScan && solScan.noscan) {
+      note('NO SURFACE SCAN REFUSED — GAS-GIANT ATMOSPHERE', '#ff9a3d');
+    } else {
+      note('MINERAL SCAN — ' + (mins ? mins + ' ELEMENT CLASSES INDICATED' : 'TRACE DEPOSITS ONLY'), '#7cff5e');
+      if (solScan && solScan.life) note(solScan.life, '#7cff5e');
+      else note('LIFE SCAN — ' + (prof.life ? 'BIOSIGNATURES PRESENT' : 'NO BIOLOGICAL ACTIVITY'), '#8fa2c0');
+      if (solScan && solScan.energy) note(solScan.energy, '#ffd85e');
+    }
+    if (prof.shield) note(solScan && solScan.note || 'A UR-QUAN SLAVE SHIELD ENCASES THE PLANET', '#7ce69c');
+    if (prof.station) note('NO SURFACE ACCESS — BATTLE THRALL GREETING', '#8fa2c0');
+    g.textAlign = 'center';
+    g.font = 'bold 10px monospace';
+    g.fillStyle = Math.sin(t * 4) > -0.4 ? '#fff' : 'rgba(255,255,255,0.3)';
+    const hint = prof.station ? '[ENTER] TALK TO THE COMMANDER'
+      : (prof.gas || prof.shield) ? '[ENTER] ACKNOWLEDGE \u00B7 [ESC] BACK'
+      : '[ENTER] CONFIRM LANDING \u00B7 [ESC] BACK';
+    g.fillText(hint, cx, cy + ch / 2 - 14);
+    g.textAlign = 'left';
+  }
+  function rotHuman(rot) {
+    const hh = rot / 10;   // UQM RotationPeriod units of 0.1h
+    return hh >= 1000 ? (hh / 24).toFixed(1) + ' DAYS' : hh.toFixed(1) + ' HRS';
+  }
+
+  // ---- procedural sun: calm pulsing corona (v0.55: replaces the strobing
+  // truespacesun sprite frames — soft baked core gradient + baked corona
+  // rays, slow ~1.8s pulse and a very slow ray-texture rotation) ----
+  H._sunBake = null;
+  function drawSolSun(g, x, y, t, R) {
+    if (!H._sunBake) {
+      // bake once: 256px radial core + ray flame layer
+      const SZ = 256;
+      const core = document.createElement('canvas');
+      core.width = SZ; core.height = SZ;
+      const cg = core.getContext('2d');
+      let grd = cg.createRadialGradient(SZ / 2, SZ / 2, 4, SZ / 2, SZ / 2, SZ / 2);
+      grd.addColorStop(0, '#fff8e8');
+      grd.addColorStop(0.18, '#ffe9a8');
+      grd.addColorStop(0.30, '#ffca6a');
+      grd.addColorStop(0.42, 'rgba(255,150,60,0.85)');
+      grd.addColorStop(0.60, 'rgba(255,110,40,0.22)');
+      grd.addColorStop(1, 'rgba(255,90,30,0)');
+      cg.fillStyle = grd;
+      cg.fillRect(0, 0, SZ, SZ);
+      H._sunCore = core;
+      // corona flames: 40 tapered rays of varied length on a separate
+      // layer (rotated slowly at draw time)
+      const rays = document.createElement('canvas');
+      rays.width = SZ; rays.height = SZ;
+      const rg = rays.getContext('2d');
+      const rrnd = prng(770715);
+      for (let i = 0; i < 40; i++) {
+        const a = i / 40 * U.TAU + rrnd() * 0.12;
+        const len = SZ * (0.30 + rrnd() * 0.18);
+        const w = 3 + rrnd() * 7;
+        rg.beginPath();
+        rg.moveTo(SZ / 2 + Math.cos(a) * SZ * 0.20, SZ / 2 + Math.sin(a) * SZ * 0.20);
+        // tapered ray: two edge points near the core, sharp tip out
+        const aL = a - 0.05, aR = a + 0.05;
+        rg.lineTo(SZ / 2 + Math.cos(aL) * len, SZ / 2 + Math.sin(aL) * len);
+        rg.lineTo(SZ / 2 + Math.cos(a) * (len + SZ * 0.045), SZ / 2 + Math.sin(a) * (len + SZ * 0.045));
+        rg.lineTo(SZ / 2 + Math.cos(aR) * len, SZ / 2 + Math.sin(aR) * len);
+        rg.closePath();
+        rg.fillStyle = 'rgba(255,150,55,' + (0.10 + rrnd() * 0.16).toFixed(3) + ')';
+        rg.fill();
+      }
+      H._sunRays = rays;
+      H._sunBake = true;
+    }
+    // calm pulse: LOW frequency (period 1.8s), small amplitude (+-3.5%),
+    // plus a slow secondary shimmer on the glow reach
+    const pulse = 1 + 0.035 * Math.sin(U.TAU * t / 1.8) + 0.012 * Math.sin(t * 0.9);
+    const glowR = R * 1.9 * (1 + 0.05 * Math.sin(U.TAU * t / 7.3));
+    const grd2 = g.createRadialGradient(x, y, R * 0.5, x, y, glowR);
+    grd2.addColorStop(0, 'rgba(255,180,90,0.30)');
+    grd2.addColorStop(1, 'rgba(255,150,60,0)');
+    g.fillStyle = grd2;
+    g.beginPath(); g.arc(x, y, glowR, 0, U.TAU); g.fill();
+    // corona rays: baked texture, rotated at 0.05 rad/s (a full turn in ~2 min)
+    g.globalAlpha = 0.9;
+    g.save();
+    g.translate(x, y);
+    g.rotate(t * 0.05);
+    const rs = R / 128 * pulse;
+    g.drawImage(H._sunRays, -128 * rs, -128 * rs, 256 * rs, 256 * rs);
+    g.restore();
+    // the core
+    const cs = R / 128 * (1 + 0.025 * Math.sin(U.TAU * t / 1.8 + 0.6));
+    g.drawImage(H._sunCore, x - 128 * cs, y - 128 * cs, 256 * cs, 256 * cs);
+    g.globalAlpha = 1;
+  }
+
+  // the classic 2D hyperspace (main view)
   // flies across, entering systems and flying between orbiting planets.
   // Our old 3D chase-cam lives on as the second mini-map (the inset).
 
@@ -736,6 +954,7 @@
   }
 
   H.update2D = (dt) => {
+    if (GM.STARBASE && GM.STARBASE.active) { GM.STARBASE.update(dt); return; }
     const s = H.ship;
     // the gravity-well plunge: camera falls into the target star, then
     // the system view opens (ESC aborts)
@@ -999,22 +1218,8 @@
 
     H.sysScr = [];   // planet positions for click picking (world-canvas px)
 
-    // the sun
-    const simg = H.sun.length ? H.sun[Math.floor(t * 9) % H.sun.length] : null;
-    if (simg && simg.complete && simg.naturalWidth > 0) {
-      const sc2 = 8;
-      const w = simg.naturalWidth * sc2, h = simg.naturalHeight * sc2;
-      const grd = g.createRadialGradient(sunX, sunY, w * 0.2, sunX, sunY, w * 1.6);
-      grd.addColorStop(0, 'rgba(255,220,150,0.35)');
-      grd.addColorStop(1, 'rgba(255,220,150,0)');
-      g.fillStyle = grd;
-      g.beginPath(); g.arc(sunX, sunY, w * 1.6, 0, U.TAU); g.fill();
-      g.imageSmoothingEnabled = false;
-      g.drawImage(simg, sunX - w / 2, sunY - h / 2, w, h);
-    } else {
-      g.fillStyle = COLMAP[st[5]] || '#ffd85e';
-      g.beginPath(); g.arc(sunX, sunY, 120, 0, U.TAU); g.fill();
-    }
+    // the sun (v0.55: procedural — calm pulsing core + corona, no strobing)
+    drawSolSun(g, sunX, sunY, t, 120);
 
     // planets on flat circular orbits (Sol: canonical bodies incl. moons)
     const planets = H.sysPlanets(H.sys);
@@ -1530,25 +1735,8 @@
     }
     g.globalAlpha = 1;
 
-    // the sun: original truespacesun animation
-    if (H.sun.length) {
-      const img = H.sun[Math.floor(t * 9) % H.sun.length];
-      if (img && img.complete && img.naturalWidth > 0) {
-        const sc = 16;
-        const w = img.naturalWidth * sc, h = img.naturalHeight * sc;
-        // glow
-        const grd = g.createRadialGradient(CW, CH, w * 0.2, CW, CH, w * 1.6);
-        grd.addColorStop(0, 'rgba(255,220,150,0.35)');
-        grd.addColorStop(1, 'rgba(255,220,150,0)');
-        g.fillStyle = grd;
-        g.beginPath(); g.arc(CW, CH, w * 1.6, 0, U.TAU); g.fill();
-        g.imageSmoothingEnabled = false;
-        g.drawImage(img, CW - w / 2, CH - h / 2, w, h);
-      }
-    } else {
-      g.fillStyle = COLMAP[st[5]] || '#ffd85e';
-      g.beginPath(); g.arc(CW, CH, 150, 0, U.TAU); g.fill();
-    }
+    // the sun: procedural (v0.55 — calm pulsing core + corona)
+    drawSolSun(g, CW, CH, t, 150);
 
     // planets: Sol's canonical bodies (planets + moons) or 3..6 seeded discs
     H.sysScr = [];
@@ -1742,7 +1930,7 @@
       g.fillText('SYSTEM: ' + starName(st).toUpperCase(), 8, 14);
       g.font = '8px monospace';
       g.fillStyle = '#8fa2c0';
-      g.fillText('fly to a planet · [TAB] select · [ENTER] land · [ESC] leave', 8, 26);
+      g.fillText('fly to a planet · [TAB] select · [ENTER] analyze · [ESC] leave', 8, 26);
     } else {
       g.font = 'bold 8px monospace';
       g.fillStyle = '#cfe0ff';
@@ -1769,13 +1957,15 @@
     if (H.warp) {
       g.fillStyle = '#fff';
       g.fillText('WARPING TO ' + starName(GM.STARS[H.warp.i]).toUpperCase() + '…', GM.VW / 2, GM.VH - 34);
+    } else if (GM.STARBASE && GM.STARBASE.active) {
+      // the dialogue owns the prompt area
     } else if (H.sys !== null) {
       if (blink) {
         if (H.landSel >= 0 && GM.LANDER) {
           const prof = GM.LANDER.profile(starName(GM.STARS[H.sys]), H.landSel);
           if (prof && prof.shield) {
             g.fillStyle = '#7ce69c';
-            g.fillText(prof.name.toUpperCase() + ' — SLAVE SHIELDED (SCAN)', GM.VW / 2, GM.VH - 34);
+            g.fillText(prof.name.toUpperCase() + ' — SLAVE SHIELDED (ANALYZE)', GM.VW / 2, GM.VH - 34);
           } else if (prof && prof.station) {
             g.fillStyle = '#8fa2c0';
             g.fillText(prof.name.toUpperCase() + ' — NO SURFACE ACCESS', GM.VW / 2, GM.VH - 34);
@@ -1787,7 +1977,7 @@
             g.fillText('NO LANDERS LEFT', GM.VW / 2, GM.VH - 34);
           } else {
             g.fillStyle = '#fff';
-            g.fillText('[ENTER] LAND ON ' + prof.name.toUpperCase(), GM.VW / 2, GM.VH - 34);
+            g.fillText('[ENTER] ANALYZE ' + prof.name.toUpperCase(), GM.VW / 2, GM.VH - 34);
           }
         }
       }
@@ -1812,8 +2002,30 @@
     if (H.sys === null) {
       g.fillText('A/D turn · W thrust · S brake · SHIFT boost · SCROLL zoom · CLICK target · RADAR: zoom/pan/click · H help', GM.VW / 2, GM.VH - 6);
     } else {
-      g.fillText('A/D turn · W thrust · S brake · TAB select planet · ENTER land · ESC leave system', GM.VW / 2, GM.VH - 6);
+      g.fillText('A/D turn · W thrust · S brake · TAB select planet · ENTER analyze · ESC leave system', GM.VW / 2, GM.VH - 6);
     }
+
+    // ---- system-entry banner (the gravity-well plunge) — "orbit" wording
+    // is reserved for the flagship's orbit around a specific planet ----
+    if (H.dive) {
+      const st2 = GM.STARS[H.dive.i];
+      const nm2 = starName(st2).toUpperCase();
+      const txt = nm2 === 'SOL' ? 'ENTERING SOL SYSTEM' : ('ENTERING ' + nm2 + ' SYSTEM');
+      const p = Math.min(1, H.dive.t / H.dive.dur);
+      g.textAlign = 'center';
+      g.font = 'bold ' + (14 + 4 * p) + 'px monospace';
+      g.fillStyle = 'rgba(255,255,255,' + (0.25 + 0.75 * Math.sin(Math.min(1, p * 2) * Math.PI / 2) * Math.min(1, (1 - p) * 4)) + ')';
+      g.fillText(txt, GM.VW / 2, GM.VH / 2 - 60);
+      g.font = '9px monospace';
+      g.fillStyle = 'rgba(255,220,150,0.8)';
+      g.fillText('ESC ABORTS THE PLUNGE', GM.VW / 2, GM.VH / 2 - 44);
+      g.textAlign = 'left';
+    }
+
+    // ---- Starbase commander dialogue (over everything) ----
+    if (GM.STARBASE && GM.STARBASE.active) GM.STARBASE.drawHUD(g, t);
+    // ---- the ANALYZE scan card (over the system view) ----
+    if (H.scan && !H.dive) drawScanCard(g, t);
 
     // ---- post-landing summary ----
     if (H.summary) {
@@ -1847,7 +2059,8 @@
         'A/D — turn · W/S — thrust/brake · SHIFT — boost · SCROLL — zoom',
         'CLICK a star — target it · ENTER — warp (costs fuel, ÷1500 per unit)',
         'Arrive in range and ENTER again to drop into the system,',
-        'then fly to a planet and press ENTER to land the planetary module.',
+        'then fly to a planet: ENTER opens the ANALYZE scan card,',
+        'and ENTER on the card confirms the landing (ESC backs out).',
         'Top right: stardate and status, then the radar, then the 3D view.',
         'Radar: scroll to zoom, drag to pan, click stars to target.',
         '',

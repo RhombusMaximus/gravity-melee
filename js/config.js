@@ -1,6 +1,6 @@
 // gravity-melee :: arena physics constants, teams, ship roster, modes
 (function (GM) {
-  GM.VERSION = '0.54.0';
+  GM.VERSION = '0.55.0';
 
   // The arena is far larger than the 640x360 viewport; the camera follows the
   // player's ship. SCALE multiplies all combat geometry (planet size, ship
@@ -53,6 +53,18 @@
     // radius represents DISTANCE from the star, not planet size.
     // Moon suffix convention (UQM: -A, -B, ...) is unused here: every moon
     // in Sol carries its canonical name.
+    // ORBIT RADII: the def.r values ARE UQM's PlanetToSunDist radii from
+    // gensol.c (units of EARTH_RADIUS*100: Earth 100, Jupiter 520, Pluto
+    // 3937 at source scale — our def.r keeps these ratios). The game
+    // compresses them with oR = def.r * ORBIT_SPREAD (+ a small floor for
+    // the inner system). ORBIT_SPREAD K = 4 is OUR OWN factor — UQM
+    // compresses these radii for gameplay, and we re-expand them so flying
+    // between planets in the 2D system view takes real flagship flight
+    // time (Mercury→Pluto ≈ 15,700 units ≈ 17s at cruise, 8.6s boosted;
+    // with a 2,200-unit minimum gap between adjacent orbits so even the
+    // inner planets need several seconds of flight). The EARTH_RADIUS
+    // ratios are preserved for all the outer planets.
+    ORBIT_SPREAD: 4,
     bodies: [
       { name: 'Mercury', kind: 'metal', label: 'Metal World', r: 39 },
       { name: 'Venus', kind: 'organic', label: 'Primordial World', r: 72 },
@@ -82,6 +94,36 @@
     // patrol around Earth's orbit (visual patrol: the hyper layer has no
     // combat sim). Drawn from the roster's urquan ship sprite.
     drone: true,
+
+    // ---- ANALYZE (scan card) data — verbatim GenerateSol_generateOrbital
+    // field values from gensol.c (seed 334241042L). radius = PlanetRadius
+    // (Earth-relative %), atmo = AtmoDensity (EA = EARTH_ATMOSPHERE; gas
+    // giants carry GAS_GIANT_ATMOSPHERE and are refused a surface scan),
+    // temp = SurfaceTemperature °C, tect = Tectonics 0..7, rot =
+    // RotationPeriod (units of 0.1h — Earth 240 = 24h) shown as hours or
+    // days, wx = Weather 0..7. life/energy notes where the source has them.
+    SCAN: {
+      'Mercury': { radius: 38, atmo: '0', temp: 165, tect: 2, rot: 14160, wx: 0 },
+      'Venus':   { radius: 95, atmo: '90x EARTH', temp: 457, tect: 1, rot: 58320, wx: 7 },
+      'Earth':   { radius: 100, atmo: '1x EARTH', temp: 22, tect: 1, rot: 240, wx: 1,
+                   note: 'A UR-QUAN SLAVE SHIELD ENCASES THE PLANET' },
+      'Mars':    { radius: 53, atmo: 'TRACE', temp: -53, tect: 1, rot: 246, wx: 1 },
+      'Jupiter': { radius: 1120, atmo: 'GAS GIANT', temp: -143, tect: 0, rot: 980, wx: 7, noscan: true },
+      'Saturn':  { radius: 945, atmo: 'GAS GIANT', temp: -197, tect: 0, rot: 1020, wx: 7, noscan: true },
+      'Uranus':  { radius: 411, atmo: 'GAS GIANT', temp: -217, tect: 0, rot: 1720, wx: 7, noscan: true },
+      'Neptune': { radius: 396, atmo: 'GAS GIANT', temp: -229, tect: 0, rot: 1820, wx: 7, noscan: true },
+      'Pluto':   { radius: 18, atmo: '0', temp: -235, tect: 0, rot: 15330, wx: 0,
+                   energy: 'UNKNOWN ENERGY SIGNATURE ON THE SURFACE' },
+      'Luna':    { radius: 25, atmo: '0', temp: -18, tect: 0, rot: 6960, wx: 0,
+                   life: 'BIOLOGICAL SIGNALS DETECTED',
+                   energy: 'SURFACE STRUCTURE — MOONBASE SIGNALS' },
+      'Io':      { radius: 25, atmo: '0', temp: -163, tect: 3, rot: 3900, wx: 0 },
+      'Europa':  { radius: 25, atmo: '0', temp: -161, tect: 1, rot: 8400, wx: 0 },
+      'Ganymede':{ radius: 41, atmo: '0', temp: -164, tect: 0, rot: 17280, wx: 0 },
+      'Callisto':{ radius: 38, atmo: '0', temp: -167, tect: 1, rot: 40080, wx: 0 },
+      'Titan':   { radius: 40, atmo: '160 / 10mm', temp: -178, tect: 1, rot: 38160, wx: 2 },
+      'Triton':  { radius: 27, atmo: '10 / 10mm', temp: -216, tect: 0, rot: 43000, wx: 1 },
+    },
   };
 
   GM.TEAMS = [
