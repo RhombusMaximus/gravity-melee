@@ -94,6 +94,44 @@
       life: [2, 5], pal: ['#0a2038', '#12456b', '#2a7aa0', '#8fd6f0'],
       minerals: [[3, 4, 1], [1, 4, 1], [5, 1, 0]],
     },
+    // UQM world kinds added for Sol (v0.54): surface palettes keyed to the
+    // canonical planet/moon classes of gensol.c. Gas giants need no entry —
+    // gas:true bodies are refused before a surface is ever built.
+    metal: {
+      label: 'Metal World', gas: false, tect: [0, 1], wx: [0, 0], temp: [120, 260],
+      life: [0, 0], pal: ['#4a4e58', '#6b6f7a', '#8f93a0', '#c0c4d0'],
+      minerals: [[2, 8, 1], [3, 4, 1], [0, 4, 0]],              // base-metal rich
+    },
+    selenic: {
+      label: 'Selenic World', gas: false, tect: [0, 0], wx: [0, 0], temp: [-150, -40],
+      life: [0, 0], pal: ['#3b3b40', '#5a5a62', '#7d7d86', '#a8a8b2'],
+      minerals: [[2, 4, 1], [0, 4, 0], [3, 1, 0]],              // Luna airless & cratered
+    },
+    halide: {
+      label: 'Halide World', gas: false, tect: [0, 1], wx: [1, 3], temp: [-160, -60],
+      life: [0, 1], pal: ['#2a4a5e', '#3f6e86', '#6aa3bc', '#bfe3ef'],
+      minerals: [[0, 4, 1], [1, 4, 0], [4, 1, 0]],
+    },
+    cyanic: {
+      label: 'Cyanic World', gas: false, tect: [1, 3], wx: [1, 2], temp: [-120, 10],
+      life: [0, 2], pal: ['#123a3a', '#1f5f5c', '#3f9b96', '#8fe0d8'],
+      minerals: [[4, 4, 1], [2, 4, 0], [3, 1, 1]],
+    },
+    pellucid: {
+      label: 'Pellucid World', gas: false, tect: [0, 1], wx: [0, 2], temp: [-180, -80],
+      life: [0, 1], pal: ['#26303e', '#3c4a5e', '#5e6f86', '#93a8c0'],
+      minerals: [[0, 4, 1], [3, 1, 0], [5, 1, 1]],
+    },
+    alkali: {
+      label: 'Alkali World', gas: false, tect: [1, 3], wx: [0, 1], temp: [60, 220],
+      life: [0, 1], pal: ['#5a4a20', '#7a6830', '#a89040', '#d8c060'],
+      minerals: [[1, 4, 1], [2, 4, 1], [0, 4, 0]],              // Titan's chemical wash
+    },
+    vinylogous: {
+      label: 'Vinylogous World', gas: false, tect: [0, 2], wx: [1, 3], temp: [-160, -60],
+      life: [0, 2], pal: ['#2a2440', '#443a66', '#6a5c96', '#a89ad0'],
+      minerals: [[1, 4, 1], [4, 1, 0], [2, 4, 0]],              // Triton's resinous crust
+    },
   };
 
   // seeded PRNG (same family as hyper.js)
@@ -113,8 +151,39 @@
     return h >>> 0;
   }
 
-  // ---- the planet profile: deterministic from (star name, planet index) ----
+  // ---- the planet profile ----
+  // Sol (starName === 'Sol'): bodies come straight from GM.SOL (config.js —
+  // the canonical gensol.c layout) instead of the generic per-star hash;
+  // ratings still roll deterministically from the world kind's ranges.
   L.profile = (starName, pi) => {
+    if (starName === 'Sol' && GM.SOL && GM.SOL.bodies) {
+      // body index -> def uses the SAME flat order hyper.js builds (each
+      // planet immediately followed by its moons); cache the flattened list
+      if (!GM.SOL._flat) {
+        GM.SOL._flat = [];
+        GM.SOL.bodies.forEach((def) => {
+          GM.SOL._flat.push(def);
+          (def.moons || []).forEach((m) => GM.SOL._flat.push(m));
+        });
+      }
+      const b = GM.SOL._flat[pi];
+      if (!b) return null;
+      const prof = {
+        name: b.name, label: b.label, kindKey: b.kind,
+        gas: !!b.gas, shield: !!b.shield, station: !!b.station,
+        tect: 0, wx: 0, temp: 0, life: 0, minerals: [],
+      };
+      const K = KINDS[b.kind];
+      if (K && !b.gas && !b.station) {
+        const rnd = prng(stable(starName + ':' + pi));
+        const pick = (r) => r[0] + Math.floor(rnd() * (r[1] - r[0] + 1));
+        prof.pal = K.pal || null;
+        prof.tect = pick(K.tect); prof.wx = pick(K.wx);
+        prof.temp = pick(K.temp); prof.life = pick(K.life);
+        prof.minerals = K.minerals || [];
+      }
+      return prof;
+    }
     const keys = GM.CONTENT && GM.CONTENT.planets ? Object.keys(GM.CONTENT.planets) : [];
     if (!keys.length) return null;
     const kindKey = keys[(stable(starName + pi) + pi) % keys.length];
@@ -154,7 +223,7 @@
   L.begin = (sys, pi, starName) => {
     preload();
     const prof = L.profile(starName, pi);
-    if (!prof || prof.gas) return false;
+    if (!prof || prof.gas || prof.shield || prof.station) return false;
     const H = GM.HYPER;
     const ck = sys + ':' + pi;
     if (!cache[ck]) cache[ck] = { taken: new Set() };
@@ -218,6 +287,20 @@
       const rx = rnd() * MAP_W, ry = rnd() * MAP_H;
       bg.ellipse(rx, ry, 30 + rnd() * 160, 20 + rnd() * 90, rnd() * U.TAU, 0, U.TAU);
       bg.fill();
+    }
+    // cratered ground for airless / low-tectonic worlds (Mercury, Luna)
+    if (A.prof.tect <= 1) {
+      for (let i = 0; i < 70; i++) {
+        const cx = rnd() * MAP_W, cy = rnd() * MAP_H, cr = 12 + rnd() * 55;
+        bg.strokeStyle = pal[2];
+        bg.globalAlpha = 0.4;
+        bg.lineWidth = 3;
+        bg.beginPath(); bg.arc(cx, cy, cr, 0, U.TAU); bg.stroke();
+        bg.fillStyle = pal[0];
+        bg.globalAlpha = 0.5;
+        bg.beginPath(); bg.arc(cx + cr * 0.12, cy + cr * 0.12, cr * 0.85, 0, U.TAU); bg.fill();
+      }
+      bg.globalAlpha = 1;
     }
     // fault lines for tectonic worlds
     if (A.prof.tect >= 3) {

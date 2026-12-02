@@ -30,7 +30,7 @@
       // orbit view: TAB cycles planets, ENTER lands, ESC backs out
       if (e.code === 'Tab') {
         e.preventDefault();
-        const nP = 3 + (stable(starName(GM.STARS[H.sys])) % 4);
+        const nP = H.sysPlanets(H.sys).length;
         H.landSel = H.landSel < 0 ? 0 : (H.landSel + 1) % nP;
         GM.A.SND.ui();
       } else if (e.code === 'Enter') {
@@ -365,6 +365,14 @@
     for (const key of Object.keys(P)) {
       const img = new Image(); img.src = P[key]; H.planetImgs.push(img);
     }
+    // the Ur-Quan Dreadnought prowling Sol (roster urquan sprite, drawn
+    // small — it patrolls Earth's orbit at about a moon's distance)
+    H.droneImg = null;
+    if (GM.SOL && GM.SOL.drone && GM.CONTENT && GM.CONTENT.shipsprites &&
+        GM.CONTENT.shipsprites.urquan) {
+      H.droneImg = new Image();
+      H.droneImg.src = GM.CONTENT.shipsprites.urquan;
+    }
 
     // far backdrop: 1400 dim direction-only stars (no parallax — a skybox)
     const rnd = prng(20260218);
@@ -471,6 +479,18 @@
   // target the nearest system so the second ENTER always does something
   H.activate = () => {
     if (H.sys !== null || H.warp) return;
+    // prefer the TARGETED system if we're in range — arriving outside Sol
+    // (900u short) can leave a neighbouring star marginally closer, and the
+    // player pressed ENTER for the star they aimed at
+    if (H.sel !== null && H.sel >= 0 && H.sel < GM.STARS.length) {
+      const st = GM.STARS[H.sel];
+      const d = Math.hypot(st[2] - H.ship.x, st[3] - H.ship.y);
+      if (d < ENTER_RANGE) {
+        H.near = H.sel; H.nearD = d;
+        H.dive = { i: H.sel, t: 0, dur: 1.9 };   // plunge instead of instant entry
+        return;
+      }
+    }
     if (H.near >= 0 && H.nearD < ENTER_RANGE) {
       H.dive = { i: H.near, t: 0, dur: 1.9 };   // plunge instead of instant entry
       return;
@@ -504,11 +524,78 @@
     GM.A.SND.blink();
   };
 
-  // ---- orbit-view planets (deterministic per star) ----
-  // count + orbit geometry shared by drawSystem and the lander
+  // ---- orbit-view planets ----
+  // count + orbit geometry shared by drawSystem and the lander.
+  // Sol uses GM.SOL (config.js): the canonical 9-planet layout from
+  // UQM's gensol.c, flattened into a selectable body list — the 9 star
+  // planets first (body index = planet index), then their 8 moons.
+
+  // relative position [dx, dy] of a body from the star at time t:
+  // planets ride their orbit, moons ride their parent (+ a slow drift)
+  H.bodyRel = (list, p, t) => {
+    if (p.parent >= 0) {
+      const par = list[p.parent];
+      const pa = t * par.spd + par.phase;
+      const bx = Math.cos(pa) * par.oR, by = Math.sin(pa) * par.oR;
+      const a = pa + p.ang + t * (p.ms || 0.2);
+      return [bx + Math.cos(a) * p.oR, by + Math.sin(a) * p.oR];
+    }
+    const a = t * p.spd + p.phase;
+    return [Math.cos(a) * p.oR, Math.sin(a) * p.oR];
+  };
+
   H.sysPlanets = (sysIdx) => {
     const st = GM.STARS[sysIdx];
     const nm = starName(st);
+    if (nm === 'Sol' && GM.SOL && GM.SOL.bodies) {
+      if (!H.solBodies) {
+        if (!H._kindImg) {
+          // GM.CONTENT.planets key order maps to H.planetImgs index
+          const P = (GM.CONTENT && GM.CONTENT.planets) || {};
+          const keys = Object.keys(P);
+          H._kindImg = {};
+          const mk = (k, fallback) => {
+            const ix = keys.indexOf(k);
+            H._kindImg[k] = ix >= 0 ? ix : keys.indexOf(fallback);
+          };
+          mk('metal', 'magma'); mk('organic', 'dust'); mk('water', 'water');
+          mk('dust', 'dust'); mk('radioactive', 'radioactive');
+          mk('halide', 'water'); mk('cyanic', 'emerald'); mk('pellucid', 'water');
+          mk('alkali', 'organic'); mk('selenic', 'dust');
+          H._kindImg.starbase = -1;      // drawn procedurally
+          // only two gas sprites exist; the ring/label carries the identity
+          const gj = keys.indexOf('bluegas'), gs = keys.indexOf('purplegas');
+          H._kindImg.redgas = gj; H._kindImg.ogas = gs;
+          H._kindImg.ggas = gj; H._kindImg.bgas = gs;
+        }
+        const list = [];
+        const GAS_IMG = ['redgas', 'ogas', 'ggas', 'bgas'];
+        GM.SOL.bodies.forEach((def, pi) => {
+          // golden-angle orbit spacing; def.ang overrides (Pluto)
+          const ang = def.ang !== undefined ? def.ang : 0.8 + pi * 2.399963;
+          const d = Math.min(300, Math.round(90 + def.r * 0.35));
+          const pl = list.length;   // this planet's index in the flat body list
+          // oR = UQM orbit radius (EARTH_RADIUS*100 units) compressed to the
+          // game's zoom scale — Pluto's radius is DISTANCE, not planet size
+          list.push({ i: pi, name: def.name, kind: def.kind, label: def.label,
+            oR: 420 + def.r * 2.05,
+            spd: U.clamp(0.30 / Math.sqrt(def.r / 100), 0.02, 0.11),
+            phase: ang,
+            img: def.gas ? H._kindImg[GAS_IMG[pi - 4]] : H._kindImg[def.kind],
+            d, parent: -1, ring: !!def.ring, shield: !!def.shield });
+          (def.moons || []).forEach((m, j) => {
+            // moon orbit scale: clear of the parent's disc at all zooms
+            list.push({ i: list.length, name: m.name, kind: m.kind, label: m.label,
+              oR: Math.round(d * 3 + 120 + j * 90),
+              ms: m.station ? 0.08 : 0.24 + j * 0.03, spd: 0, phase: 0,
+              ang: m.ang, img: H._kindImg[m.kind], d: m.d, parent: pl,
+              station: !!m.station });
+          });
+        });
+        H.solBodies = list;
+      }
+      return H.solBodies;
+    }
     const nP = 3 + (stable(nm) % 4);
     const list = [];
     for (let i = 0; i < nP; i++) {
@@ -523,14 +610,33 @@
     return list;
   };
 
-  // ENTER in the orbit view: land on the selected planet
+  // ENTER in the orbit view: land on the selected planet / moon
   H.tryLand = () => {
     if (H.landSel < 0 || !GM.LANDER) return;
     const st = GM.STARS[H.sys];
     const nm = starName(st);
     const prof = GM.LANDER.profile(nm, H.landSel);
     if (!prof) return;
-    if (prof.gas) { GM.A.SND.ui(); return; }        // gas giants: no surface
+    // scan reports for bodies that refuse a landing (scan.c style card)
+    const scan = (lines) => { H.summary = { t: 0, lines }; GM.A.SND.ui(); };
+    if (prof.station) {
+      scan(['SCAN REPORT — ' + prof.name.toUpperCase(),
+        prof.label.toUpperCase() + ' — NO SURFACE ACCESS',
+        'A LANDED LANDER WOULD BE GREETED BY THE BATTLE THRALL']);
+      return;
+    }
+    if (prof.gas) {
+      scan(['SCAN REPORT — ' + prof.name.toUpperCase(),
+        prof.label.toUpperCase() + ' — NO SOLID SURFACE',
+        'THE LANDER CANNOT SURVIVE A GAS-GIANT DESCENT']);
+      return;
+    }
+    if (prof.shield) {
+      scan(['SCAN REPORT — ' + prof.name.toUpperCase(),
+        'A UR-QUAN SLAVE SHIELD ENCASES THE PLANET',
+        'LANDING REFUSED — NO OPENING IN THE SHIELD']);
+      return;
+    }
     if (H.landers <= 0) { GM.A.SND.ui(); return; }   // no landers left
     if (GM.LANDER.begin(H.sys, H.landSel, nm)) H.land = GM.LANDER.active;
   };
@@ -678,10 +784,10 @@
     H.nearPlanet = -1; H.nearPlanetD = Infinity;
     if (H.sys !== null) {
       const st = GM.STARS[H.sys];
-      for (const p of H.sysPlanets(H.sys)) {
-        const a = H.t * p.spd + p.phase;
-        const px = st[2] + Math.cos(a) * p.oR;
-        const py = st[3] + Math.sin(a) * p.oR;
+      const list = H.sysPlanets(H.sys);
+      for (const p of list) {
+        const [rx, ry] = H.bodyRel(list, p, H.t);
+        const px = st[2] + rx, py = st[3] + ry;
         const d = Math.hypot(px - s.x, py - s.y);
         if (d < H.nearPlanetD) { H.nearPlanetD = d; H.nearPlanet = p.i; }
       }
@@ -910,23 +1016,56 @@
       g.beginPath(); g.arc(sunX, sunY, 120, 0, U.TAU); g.fill();
     }
 
-    // planets on flat circular orbits
+    // planets on flat circular orbits (Sol: canonical bodies incl. moons)
     const planets = H.sysPlanets(H.sys);
+    const isSol = starName(st) === 'Sol';
     for (const p of planets) {
-      const a = H.t * p.spd + p.phase;
-      const px = st[2] + Math.cos(a) * p.oR;
-      const py = st[3] + Math.sin(a) * p.oR;
-      g.strokeStyle = '#1b2438';
-      g.globalAlpha = 0.8;
-      g.beginPath(); g.arc(sunX, sunY, p.oR * z, 0, U.TAU); g.stroke();
-      g.globalAlpha = 1;
+      const [rx, ry] = H.bodyRel(planets, p, t);
+      const px = st[2] + rx, py = st[3] + ry;
+      if (p.parent < 0) {
+        g.strokeStyle = '#1b2438';
+        g.globalAlpha = 0.8;
+        g.beginPath(); g.arc(sunX, sunY, p.oR * z, 0, U.TAU); g.stroke();
+        g.globalAlpha = 1;
+      }
       const X = sxOf(px), Y = syOf(py);
       H.sysScr.push({ i: p.i, x: X, y: Y });
-      const pim = H.planetImgs[p.img];
       const dd = p.d * 1.5;   // v0.41: worlds dwarf even the Precursor vessel
-      if (pim && pim.complete && pim.naturalWidth > 0) {
-        g.imageSmoothingEnabled = false;
-        g.drawImage(pim, X - dd / 2, Y - dd / 2, dd, dd);
+      // the Earth Starbase: procedural orbital station glyph
+      if (p.img < 0) {
+        g.fillStyle = '#8fa2c0';
+        g.beginPath(); g.arc(X, Y, dd / 2, 0, U.TAU); g.fill();
+        g.strokeStyle = '#1b2438'; g.lineWidth = 2;
+        g.beginPath(); g.arc(X, Y, dd / 2, 0, U.TAU); g.stroke();
+        g.strokeStyle = '#cfe0ff'; g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(X - dd / 4, Y); g.lineTo(X + dd / 4, Y);
+        g.moveTo(X, Y - dd / 4); g.lineTo(X, Y + dd / 4);
+        g.stroke();
+      } else {
+        const pim = H.planetImgs[p.img];
+        if (pim && pim.complete && pim.naturalWidth > 0) {
+          g.imageSmoothingEnabled = false;
+          g.drawImage(pim, X - dd / 2, Y - dd / 2, dd, dd);
+        }
+        // Saturn's ring (drawn across the disc)
+        if (p.ring) {
+          g.strokeStyle = '#c9b26b';
+          g.globalAlpha = 0.75;
+          g.lineWidth = Math.max(2, dd * 0.07);
+          g.beginPath(); g.ellipse(X, Y, dd * 0.82, dd * 0.22, -0.4, 0, U.TAU); g.stroke();
+          g.globalAlpha = 1;
+        }
+        // Earth's slave shield (PLANET_SHIELDED): rotating dashed ring
+        if (p.shield) {
+          g.save();
+          g.setLineDash([10, 8]);
+          g.lineDashOffset = -t * 26;
+          g.strokeStyle = 'rgba(120,230,160,0.55)';
+          g.lineWidth = 4;
+          g.beginPath(); g.arc(X, Y, dd * 0.66, 0, U.TAU); g.stroke();
+          g.restore();
+        }
       }
       if (H.landSel === p.i) {
         const bl = 0.7 + 0.3 * Math.sin(t * 5);
@@ -955,8 +1094,34 @@
         g.globalAlpha = 1;
       }
     }
+    // the UR-QUAN DREADNOUGHT on hostile patrol around Earth's orbit
+    // (URQUAN_DRONE_SHIP patrol — visual: the hyper layer has no combat)
+    if (isSol && GM.SOL && GM.SOL.drone && H.droneImg &&
+        H.droneImg.complete && H.droneImg.naturalWidth) {
+      const earth = planets.find((p) => p.name === 'Earth');
+      const [erx, ery, ea] = H.bodyRel(planets, earth, t);
+      const da = ea + 2.6 + t * 0.18;
+      const dr = Math.round(earth.d * 3 + 480);
+      const dx = st[2] + erx + Math.cos(da) * dr;
+      const dy = st[3] + ery + Math.sin(da) * dr;
+      const X = sxOf(dx), Y = syOf(dy);
+      if (X > -60 && X < GM.WV + 60 && Y > -60 && Y < GM.WH + 60) {
+        const iw = H.droneImg.naturalWidth, ih = H.droneImg.naturalHeight;
+        const hh = 34, w = iw * hh / ih;
+        g.globalAlpha = 0.95;
+        g.imageSmoothingEnabled = false;
+        g.drawImage(H.droneImg, X - w / 2, Y - hh / 2, w, hh);
+        g.globalAlpha = 1;
+        g.font = '9px monospace';
+        g.textAlign = 'center';
+        g.fillStyle = '#ff6a5e';
+        g.fillText('UR-QUAN DREADNOUGHT', X, Y + hh / 2 + 12);
+        g.textAlign = 'left';
+      }
+    }
+
     // the flagship
-    drawFlagship2D(g, CW, CH, s.yaw, 4, (k['KeyW'] || k['ArrowUp']), t);
+    drawFlagship2D(g, CW, CH, s.yaw, 4, (k['KeyW'] || k['ArrowUp'] || H.warp), t);
   };
 
   // ---- compact 3D scenes for the inset mini-map (our old chase-cam) ----
@@ -1111,21 +1276,28 @@
       g.fillStyle = COLMAP[st[5]] || '#ffd85e';
       g.beginPath(); g.arc(sp[0], sp[1], 22, 0, U.TAU); g.fill();
     }
-    // planets on tilted ellipses
-    for (const p of H.sysPlanets(H.sys)) {
-      const a = H.t * p.spd + p.phase;
-      const px = st[2] + Math.cos(a) * p.oR;
-      const py = st[3] + Math.sin(a) * p.oR * 0.42;
+    // planets on tilted ellipses (Sol: canonical bodies incl. moons)
+    const list = H.sysPlanets(H.sys);
+    for (const p of list) {
+      let px, py;
+      if (p.parent >= 0) {
+        const [rx, ry0] = H.bodyRel(list, p, t);
+        px = st[2] + rx; py = st[3] + ry0;
+      } else {
+        const a = t * p.spd + p.phase;
+        px = st[2] + Math.cos(a) * p.oR;
+        py = st[3] + Math.sin(a) * p.oR * 0.42;
+        g.strokeStyle = '#1b2438';
+        g.globalAlpha = 0.5;
+        g.beginPath(); g.ellipse((sp ? sp[0] : W / 2), (sp ? sp[1] : Hh / 2),
+          p.oR * (FOV * (W / GM.WV)) / Math.max(200, sp ? sp[2] : 800),
+          p.oR * 0.42 * (FOV * (W / GM.WV)) / Math.max(200, sp ? sp[2] : 800), 0, 0, U.TAU);
+        g.stroke();
+        g.globalAlpha = 1;
+      }
       const pp = proj(px, py, st[4]);
       if (!pp) continue;
-      g.strokeStyle = '#1b2438';
-      g.globalAlpha = 0.5;
-      g.beginPath(); g.ellipse((sp ? sp[0] : W / 2), (sp ? sp[1] : Hh / 2),
-        p.oR * (FOV * (W / GM.WV)) / Math.max(200, sp ? sp[2] : 800),
-        p.oR * 0.42 * (FOV * (W / GM.WV)) / Math.max(200, sp ? sp[2] : 800), 0, 0, U.TAU);
-      g.stroke();
-      g.globalAlpha = 1;
-      const im = H.planetImgs[p.img];
+      const im = p.img >= 0 && H.planetImgs[p.img];
       const ds = U.clamp(3200 / pp[2], 4, 26);
       if (im && im.complete && im.naturalWidth > 0) {
         g.imageSmoothingEnabled = false;
@@ -1378,26 +1550,58 @@
       g.beginPath(); g.arc(CW, CH, 150, 0, U.TAU); g.fill();
     }
 
-    // planets: 3..6 SC2 discs on seeded orbits (selection + landing hooks)
+    // planets: Sol's canonical bodies (planets + moons) or 3..6 seeded discs
     H.sysScr = [];
     const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI'];
     const planets = H.sysPlanets(H.sys);
     for (const p of planets) {
-      const a = H.t * p.spd + p.phase;
-      const px = CW + Math.cos(a) * p.oR;
-      const py = CH + Math.sin(a) * p.oR * 0.42;   // slightly tilted orbital plane
-      // orbit path
-      g.strokeStyle = '#1b2438';
-      g.globalAlpha = 0.8;
-      g.beginPath();
-      g.ellipse(CW, CH, p.oR, p.oR * 0.42, 0, 0, U.TAU);
-      g.stroke();
-      g.globalAlpha = 1;
+      const [rx, ry0] = H.bodyRel(planets, p, t);
+      const ry = ry0 * 0.42;                       // slightly tilted orbital plane
+      const px = CW + rx;
+      const py = CH + ry;
+      // orbit path (star-planets only)
+      if (p.parent < 0) {
+        g.strokeStyle = '#1b2438';
+        g.globalAlpha = 0.8;
+        g.beginPath();
+        g.ellipse(CW, CH, p.oR, p.oR * 0.42, 0, 0, U.TAU);
+        g.stroke();
+        g.globalAlpha = 1;
+      }
       H.sysScr.push({ i: p.i, x: px, y: py });
-      const img = H.planetImgs[p.img];
-      if (img && img.complete && img.naturalWidth > 0) {
-        g.imageSmoothingEnabled = false;
-        g.drawImage(img, px - p.d / 2, py - p.d / 2, p.d, p.d);
+      // the Earth Starbase: procedural orbital station glyph
+      if (p.img < 0) {
+        g.fillStyle = '#8fa2c0';
+        g.beginPath(); g.arc(px, py, p.d / 2, 0, U.TAU); g.fill();
+        g.strokeStyle = '#cfe0ff'; g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(px - p.d / 4, py); g.lineTo(px + p.d / 4, py);
+        g.moveTo(px, py - p.d / 4); g.lineTo(px, py + p.d / 4);
+        g.stroke();
+        g.lineWidth = 1;
+      } else {
+        if (p.ring) {   // Saturn's ring
+          g.strokeStyle = '#c9b26b';
+          g.globalAlpha = 0.75;
+          g.lineWidth = Math.max(2, p.d * 0.07);
+          g.beginPath(); g.ellipse(px, py, p.d * 0.82, p.d * 0.22, -0.4, 0, U.TAU);
+          g.stroke();
+          g.globalAlpha = 1;
+        }
+        const img = H.planetImgs[p.img];
+        if (img && img.complete && img.naturalWidth > 0) {
+          g.imageSmoothingEnabled = false;
+          g.drawImage(img, px - p.d / 2, py - p.d / 2, p.d, p.d);
+        }
+        if (p.shield) {   // Earth's slave shield (PLANET_SHIELDED)
+          g.save();
+          g.setLineDash([8, 6]);
+          g.lineDashOffset = -t * 26;
+          g.strokeStyle = 'rgba(120,230,160,0.55)';
+          g.lineWidth = 3;
+          g.beginPath(); g.arc(px, py, p.d * 0.66, 0, U.TAU); g.stroke();
+          g.restore();
+        }
       }
       // selection reticle + planet label
       if (H.landSel === p.i) {
@@ -1569,7 +1773,13 @@
       if (blink) {
         if (H.landSel >= 0 && GM.LANDER) {
           const prof = GM.LANDER.profile(starName(GM.STARS[H.sys]), H.landSel);
-          if (prof && prof.gas) {
+          if (prof && prof.shield) {
+            g.fillStyle = '#7ce69c';
+            g.fillText(prof.name.toUpperCase() + ' — SLAVE SHIELDED (SCAN)', GM.VW / 2, GM.VH - 34);
+          } else if (prof && prof.station) {
+            g.fillStyle = '#8fa2c0';
+            g.fillText(prof.name.toUpperCase() + ' — NO SURFACE ACCESS', GM.VW / 2, GM.VH - 34);
+          } else if (prof && prof.gas) {
             g.fillStyle = '#ffab3d';
             g.fillText(prof.name.toUpperCase() + ' IS A GAS GIANT — CANNOT LAND', GM.VW / 2, GM.VH - 34);
           } else if (H.landers <= 0) {
@@ -1641,6 +1851,7 @@
         'Top right: stardate and status, then the radar, then the 3D view.',
         'Radar: scroll to zoom, drag to pan, click stars to target.',
         '',
+        'Star Control II — Fred Ford & Paul Reiche III / Toys for Bob',
         'press any key or click to begin · H shows this again',
       ];
       lines.forEach((ln, i) => g.fillText(ln, GM.VW / 2, 120 + i * 16));

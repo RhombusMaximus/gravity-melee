@@ -1,6 +1,6 @@
 // gravity-melee :: arena physics constants, teams, ship roster, modes
 (function (GM) {
-  GM.VERSION = '0.53.0';
+  GM.VERSION = '0.54.0';
 
   // The arena is far larger than the 640x360 viewport; the camera follows the
   // player's ship. SCALE multiplies all combat geometry (planet size, ship
@@ -35,6 +35,53 @@
     surgeAt: 170,
     surgeRate: 0.02,
     surgeMax: 3.0,
+  };
+
+  GM.SOL = {
+    // Canonical Sol system, extracted verbatim from the Ur-Quan Masters
+    // source (sc2/src/uqm/planets/generate/gensol.c, seed 334241042L):
+    // DWARF_STAR / YELLOW_BODY, 9 planets, 8 bodies in orbit around them.
+    // ANGLES: gensol.c draws its orbit angles from UQM's game-local RNG
+    // (seed 334241042L), which we deliberately do not reproduce; instead
+    // planets use fixed golden-angle spacing (ang = 0.8 + i*2.399963 rad)
+    // so every world sits pleasingly apart. The two fixed source angles
+    // ARE honoured: the Earth Starbase sits at HALF_CIRCLE + QUADRANT
+    // (3PI/2) from Earth's angle base and Luna at QUADRANT (PI/2), and
+    // Pluto keeps its source-fixed angle FULL_CIRCLE - OCTANT (7PI/4).
+    // ORBIT RADII are UQM's (units of EARTH_RADIUS*100), compressed to the
+    // game's zoom scale with oR = 420 + r*2.05 in hyper.js — for Pluto the
+    // radius represents DISTANCE from the star, not planet size.
+    // Moon suffix convention (UQM: -A, -B, ...) is unused here: every moon
+    // in Sol carries its canonical name.
+    bodies: [
+      { name: 'Mercury', kind: 'metal', label: 'Metal World', r: 39 },
+      { name: 'Venus', kind: 'organic', label: 'Primordial World', r: 72 },
+      { name: 'Earth', kind: 'water', label: 'Water World', r: 100, shield: true,
+        moons: [
+          { name: 'Earth Starbase', kind: 'starbase', label: 'Hierarchy Starbase', station: true, ang: Math.PI * 1.5, d: 34 },
+          { name: 'Luna', kind: 'selenic', label: 'Selenic World', ang: Math.PI * 0.5, d: 46 },
+        ] },
+      { name: 'Mars', kind: 'dust', label: 'Dust World', r: 152 },
+      { name: 'Jupiter', kind: 'gas', label: 'Red Gas Giant', r: 500, gas: true, moons: [
+          { name: 'Io', kind: 'radioactive', label: 'Radioactive World', ang: 0.4, d: 34 },
+          { name: 'Europa', kind: 'halide', label: 'Halide World', ang: 1.7, d: 30 },
+          { name: 'Ganymede', kind: 'cyanic', label: 'Cyanic World', ang: 3.0, d: 42 },
+          { name: 'Callisto', kind: 'pellucid', label: 'Pellucid World', ang: 4.3, d: 34 },
+        ] },
+      { name: 'Saturn', kind: 'gas', label: 'Orange Gas Giant', r: 750, gas: true, ring: true, moons: [
+          { name: 'Titan', kind: 'alkali', label: 'Alkali World', ang: 1.2, d: 40 },
+        ] },
+      { name: 'Uranus', kind: 'gas', label: 'Green Gas Giant', r: 1000, gas: true },
+      { name: 'Neptune', kind: 'gas', label: 'Blue Gas Giant', r: 1250, gas: true, moons: [
+          { name: 'Triton', kind: 'vinylogous', label: 'Vinylogous World', ang: 2.2, d: 32 },
+        ] },
+      { name: 'Pluto', kind: 'pellucid', label: 'Pellucid World', r: 1550,
+        ang: Math.PI * 2 - Math.PI / 4 },   // FULL_CIRCLE - OCTANT
+    ],
+    // URQUAN_DRONE_SHIP: Sol spawns an Ur-Quan dreadnought as a hostile
+    // patrol around Earth's orbit (visual patrol: the hyper layer has no
+    // combat sim). Drawn from the roster's urquan ship sprite.
+    drone: true,
   };
 
   GM.TEAMS = [
