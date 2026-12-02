@@ -11,6 +11,10 @@
   const ENTER_RANGE = 1500;
   const MAX_SPEED = 900;    // local cruise: deliberate, for approach/cluster
   const ACCEL = 500;
+  // v0.57: system-entry zoom range — entry opens ZOOMED OUT TO MAX so the
+  // whole system (dominant sun + all orbits) reads at once; the wheel can
+  // zoom back in
+  const Z2D_MIN = 0.06, Z2D_MAX = 1.4;
 
   const FOV = 1350;          // projection focal length (world canvas px)
   const CAM_BACK = 820;      // camera distance behind the flagship
@@ -179,7 +183,7 @@
       mmClamp();
     } else if (H.view === '2d') {
       // 2D mode: the wheel zooms the flat map view
-      H.z2d = U.clamp(H.z2d * (e.deltaY > 0 ? 0.82 : 1.22), 0.06, 1.4);
+      H.z2d = U.clamp(H.z2d * (e.deltaY > 0 ? 0.82 : 1.22), Z2D_MIN, Z2D_MAX);
     } else {
       H.zoom = U.clamp(H.zoom * (e.deltaY > 0 ? 1.13 : 0.885), 0.4, 2.8);
     }
@@ -886,15 +890,23 @@
       H._sunRays = rays;
       H._sunBake = true;
     }
-    // calm pulse: LOW frequency (period 1.8s), small amplitude (+-3.5%),
-    // plus a slow secondary shimmer on the glow reach
+    // v0.57: the sun DOMINATES the system view — stronger, wider glow and
+    // a soft lens-bloom halo, on top of the calm slow pulse (still no strobe)
     const pulse = 1 + 0.035 * Math.sin(U.TAU * t / 1.8) + 0.012 * Math.sin(t * 0.9);
-    const glowR = R * 1.9 * (1 + 0.05 * Math.sin(U.TAU * t / 7.3));
+    const glowR = R * 2.4 * (1 + 0.05 * Math.sin(U.TAU * t / 7.3));
     const grd2 = g.createRadialGradient(x, y, R * 0.5, x, y, glowR);
-    grd2.addColorStop(0, 'rgba(255,180,90,0.30)');
+    grd2.addColorStop(0, 'rgba(255,180,90,0.34)');
     grd2.addColorStop(1, 'rgba(255,150,60,0)');
     g.fillStyle = grd2;
     g.beginPath(); g.arc(x, y, glowR, 0, U.TAU); g.fill();
+    // lens-y bloom: one wide, very soft bright band just outside the core
+    const bloomR = R * 1.5;
+    const grd3 = g.createRadialGradient(x, y, R * 0.85, x, y, bloomR);
+    grd3.addColorStop(0, 'rgba(255,242,205,0.35)');
+    grd3.addColorStop(0.55, 'rgba(255,214,130,0.12)');
+    grd3.addColorStop(1, 'rgba(255,190,90,0)');
+    g.fillStyle = grd3;
+    g.beginPath(); g.arc(x, y, bloomR, 0, U.TAU); g.fill();
     // corona rays: baked texture, rotated at 0.05 rad/s (a full turn in ~2 min)
     g.globalAlpha = 0.9;
     g.save();
@@ -1015,6 +1027,21 @@
         H.landSel = -1;
         H.dive = null;
         GM.A.startMusic('orbit');
+        // v0.57: SYSTEM ENTRY — the flagship arrives from OUTSIDE the
+        // outermost orbit (Pluto's edge) on its incoming heading, and the
+        // camera opens zoomed out to max. It then flies inward.
+        const stIn = GM.STARS[H.sys];
+        const listIn = H.sysPlanets(H.sys);
+        let outerIn = 0;
+        for (const p of listIn) if (p.parent < 0 && p.oR > outerIn) outerIn = p.oR;
+        const ex = s.x - stIn[2], ey = s.y - stIn[3];
+        const ed = Math.hypot(ex, ey) || 1;
+        const rIn = outerIn + 1800;
+        s.x = stIn[2] + ex / ed * rIn;
+        s.y = stIn[3] + ey / ed * rIn;
+        s.yaw = Math.atan2(-ey, -ex);   // head straight inward
+        s.spd = 0;
+        H.z2d = Z2D_MIN;
       }
       return;
     }
@@ -1267,8 +1294,9 @@
 
     H.sysScr = [];   // planet positions for click picking (world-canvas px)
 
-    // the sun (v0.55: procedural — calm pulsing core + corona, no strobing)
-    drawSolSun(g, sunX, sunY, t, 120);
+    // the sun (v0.57: DOMINANT — its disc + corona visibly dwarf every
+    // planet's bounded disc; the core + bloom + glow reach far past Jupiter's)
+    drawSolSun(g, sunX, sunY, t, 380);
 
     // planets on flat circular orbits (Sol: canonical bodies incl. moons)
     // v0.55.1: two passes — all ORBIT PATHS first (so no ring line is
@@ -1799,8 +1827,8 @@
     }
     g.globalAlpha = 1;
 
-    // the sun: procedural (v0.55 — calm pulsing core + corona)
-    drawSolSun(g, CW, CH, t, 150);
+    // the sun: procedural (v0.57 — dominant, calm pulsing core + corona)
+    drawSolSun(g, CW, CH, t, 260);
 
     // planets: Sol's canonical bodies (planets + moons) or 3..6 seeded discs
     // v0.55.1: two passes — orbit paths first, then bodies (discs are

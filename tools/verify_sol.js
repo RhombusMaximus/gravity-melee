@@ -65,12 +65,12 @@ const ok = (cond, msg) => {
 };
 
 // 1. version + cache-bust consistency
-ok(GM.VERSION === '0.55.2', 'GM.VERSION is 0.55.2');
+ok(GM.VERSION === '0.57.0', 'GM.VERSION is 0.57.0');
 const idx = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-ok(!idx.includes('?v=156') && idx.includes('?v=157'), 'index.html cache-bust = 157');
-ok(!idx.includes('?v=154'), 'no stale ?v=154 tags remain in index.html');
+ok(!idx.includes('?v=158') && idx.includes('?v=159'), 'index.html cache-bust = 159');
+ok(!idx.includes('?v=157'), 'no stale ?v=157 tags remain in index.html');
 const mhtml = fs.readFileSync(path.join(root, 'music.html'), 'utf8');
-ok(!mhtml.includes('?v=156') && mhtml.includes('?v=157'), 'music.html cache-bust = 157');
+ok(!mhtml.includes('?v=157') && mhtml.includes('?v=159'), 'music.html cache-bust = 159');
 ok(idx.includes('js/starbase.js'), 'index.html loads js/starbase.js');
 
 // 1b. banner text: system-entry wording, "orbit" reserved for planets
@@ -88,6 +88,22 @@ ok(hyperSrc.includes('drawSolSun'), 'procedural sun drawSolSun is in place');
 ok(/1 \+ 0\.035 \* Math\.sin/.test(hyperSrc), 'sun pulse amplitude +-3.5% (small)');
 ok(/U\.TAU \* t \/ 1\.8/.test(hyperSrc), 'sun pulse period ~1.8s (LOW frequency)');
 ok(hyperSrc.includes('rotate(t * 0.05)'), 'corona rays rotate slowly (0.05 rad/s)');
+
+// 1e. v0.57: intro music loops + flicker-proofed rendering (intro.js)
+const introSrc = fs.readFileSync(path.join(root, 'js', 'intro.js'), 'utf8');
+ok(introSrc.includes("{ loop: true }"), 'intro music playMod LOOPS until stopped ({ loop: true })');
+ok(introSrc.includes('P.buf') && introSrc.includes('drawScene(b, now)') && introSrc.includes('g.drawImage(P.buf, 0, 0)'),
+  'intro renders double-buffered offscreen, blitted in a single operation');
+ok(introSrc.includes("cur.key !== e.key"),
+  'repeated DRAW of the same slide does not restart the fade (no blacked-out slides)');
+ok(introSrc.includes('im.decode ? im.decode()'), 'intro pre-decodes all slides before playback starts');
+
+// 1f. v0.57: dominant sun + max-zoom-out system entry (hyper.js)
+ok(hyperSrc.includes('drawSolSun(g, sunX, sunY, t, 380)'),
+  '2D system-view sun radius R = 380 (dominant, was 120)');
+ok(hyperSrc.includes('const glowR = R * 2.4'), 'sun glow reach 2.4x the core radius');
+ok(hyperSrc.includes('bloomR = R * 1.5'), 'sun has a soft lens-bloom halo');
+ok(hyperSrc.includes('const Z2D_MIN = 0.06, Z2D_MAX = 1.4'), 'system-entry zoom range defined (min = max zoom-out)');
 
 // 1d. ring layering (v0.55.1): orbit paths drawn before discs, Saturn's
 // ring drawn in back/front halves around the disc
@@ -108,6 +124,41 @@ H.activate();
 ok(!!H.dive, 'ENTER near Sol starts the dive');
 for (let i = 0; i < 200 && !H.sys; i++) H.update(1 / 60);
 ok(H.sys === GM.SOL_INDEX, 'dive completes -> entered Sol (' + starNameOf() + ')');
+
+// 2b. v0.57 system entry: camera zoomed out to MAX, flagship placed OUTSIDE
+// the outermost body orbit (Pluto's edge) heading straight inward
+(function () {
+  const st = GM.STARS[H.sys];
+  const pl = H.sysPlanets(H.sys);
+  const outer = Math.max(...pl.filter((b) => b.parent < 0).map((b) => b.oR));
+  const d = Math.hypot(H.ship.x - st[2], H.ship.y - st[3]);
+  ok(H.z2d === 0.06, 'system entry opens zoomed out to max (z2d = 0.06, got ' + H.z2d + ')');
+  ok(d > outer, 'flagship enters OUTSIDE the outermost orbit (' +
+    Math.round(d) + 'u > Pluto ' + Math.round(outer) + 'u)');
+  const dot = (Math.cos(H.ship.yaw) * (st[2] - H.ship.x) +
+    Math.sin(H.ship.yaw) * (st[3] - H.ship.y)) / d;
+  ok(dot > 0.99, 'flagship heading points straight inward (dot=' + dot.toFixed(3) + ')');
+  // sim keeps flying: a few seconds of thrust closes the range
+  const dBefore = d;
+  H.ship.spd = 900;
+  for (let i = 0; i < 300; i++) H.update(1 / 60);
+  const dAfter = Math.hypot(H.ship.x - st[2], H.ship.y - st[3]);
+  ok(dAfter < dBefore, 'flagship flies inward (' + Math.round(dBefore) + 'u -> ' +
+    Math.round(dAfter) + 'u in 5s)');
+  H.ship.spd = 0;
+})();
+
+// 2c. v0.57 dominant sun: the sun's core + corona clearly dwarf even
+// Jupiter's bounded disc (the planets keep their disc-bound rule)
+(function () {
+  const jup = H.sysPlanets(H.sys).find((b) => b.name === 'Jupiter');
+  const dd = Math.min(jup.d * 1.15, (jup.gap || Infinity) * 0.5);   // bounded diameter
+  const coreR = 380, sunReach = 380 * 2.4;
+  ok(coreR > dd * 0.8, 'sun core (' + coreR + 'px) reads bigger than Jupiter\'s bounded disc (' +
+    Math.round(dd) + 'px)');
+  ok(sunReach > dd * 2, 'sun corona reach (' + sunReach + 'px) >> 2x Jupiter\'s disc (' +
+    Math.round(dd * 2) + 'px) — the sun dominates');
+})();
 function starNameOf() { const s2 = GM.STARS[H.sys]; return s2[0]; }
 
 // 3. canonical body list
@@ -227,7 +278,7 @@ ok(!!H.scan, 'Starbase scan card opens');
 H.tryLandConfirm();
 ok(GM.STARBASE.active, 'Starbase confirm opens the COMMANDER DIALOGUE (not a flat refusal)');
 ok(GM.STARBASE.active.lines.length >= 5, 'dialogue shows the Commander opening lines');
-ok(GM.STARBASE.topics.length === 6, 'dialogue exposes 6 player topics');
+ok(GM.STARBASE.topics.length >= 6, 'dialogue exposes at least 6 player topics (v0.56 added more)');
 let topics = 0;
 for (let n = 0; n < 6; n++) {
   GM.STARBASE.pick(n);
@@ -280,6 +331,23 @@ for (const n of ['Jupiter', 'Saturn', 'Uranus', 'Neptune']) {
   ok(dd <= b.gap * 0.44, n + ' disc ' + Math.round(dd) + 'u is well inside its ' +
     Math.round(b.gap) + 'u orbit gap');
 }
+})();
+
+// 10. v0.57 intro music: render the actual INTROx.MOD — it must report a
+// REAL loop point (the BufferSource then loops seamlessly until stopped),
+// and one pass must be shorter than the ~181s intro, so looping is required
+(function () {
+  (0, eval)(fs.readFileSync(path.join(root, 'js', 'protracker.js'), 'utf8'));
+  const buf0 = fs.readFileSync(path.join(root, 'assets', 'music', 'cutscene-introx.mod'));
+  const bytes = new Uint8Array(buf0.buffer, buf0.byteOffset, buf0.length);
+  const mod = ProTracker.parse(bytes);
+  const out = ProTracker.render(mod, { sampleRate: 44100, loops: 1 });
+  const dur = out.pcm.length / out.sampleRate;
+  console.log('        INTROx.MOD pass: ' + dur.toFixed(1) + 's, loopStart ' +
+    (out.loopStart).toFixed(1) + 's');
+  ok(out.loopStart > 0, 'INTROx.MOD render reports a real loop point (seamless looping possible)');
+  ok(dur > 55, 'one pass = intro part + one loop section (' + dur.toFixed(1) + 's)');
+  ok(dur < 180, 'one pass (' + dur.toFixed(1) + 's) < the ~181s intro — looping is REQUIRED, and enabled');
 })();
 
 console.log(fail ? '\n' + fail + ' FAILURES' : '\nALL CHECKS PASSED (v' + GM.VERSION + ')');

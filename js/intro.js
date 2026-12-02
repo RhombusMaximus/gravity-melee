@@ -102,7 +102,8 @@
   }
 
   // ---- playback state ----
-  const P = { phase: 'off' };   // 'off' | 'play' | 'card'
+  // 'preload' = slides still decoding before the first frame renders
+  const P = { phase: 'off' };   // 'off' | 'preload' | 'play' | 'card'
   GM.INTRO = P;
 
   P.init = () => {
@@ -123,12 +124,20 @@
 
   P.begin = (now) => {
     P.init();
-    P.phase = 'play';
-    P.wallT0 = now || performance.now();
+    P.phase = 'preload';
     P.musicKicked = false;
     try { localStorage.setItem('gm_intro_seen', '1'); } catch (e) {}
     if (GM.A && GM.A.stopMusic) GM.A.stopMusic();     // silence the title theme
     P.tryAudio();
+    // v0.57: PRE-DECODE every slide before playback starts — no mid-scene
+    // decode stalls, no "image not ready" frames on a transition
+    const ims = Object.values(P.imgs);
+    Promise.all(ims.map((im) => (im.decode ? im.decode() : Promise.resolve()).catch(() => {})))
+      .then(() => {
+        if (P.phase !== 'preload') return;
+        P.phase = 'play';
+        P.wallT0 = now || performance.now();
+      });
   };
 
   P.tryAudio = () => {
@@ -136,13 +145,13 @@
     const A = GM.A;
     if (!A || !window.ProTracker) return;
     if (A.ctx && A.ctx.state === 'suspended') A.ctx.resume();
-    A.playMod('cutscene-introx.mod', { loop: false }).then((ok) => { P.musicKicked = ok; });
+    A.playMod('cutscene-introx.mod', { loop: true }).then((ok) => { P.musicKicked = ok; });
   };
 
   P.clock = (now) => Math.max(0, ((now || performance.now()) - P.wallT0) / 1000);
 
   P.skip = () => {
-    if (P.phase === 'play') {
+    if (P.phase === 'play' || P.phase === 'preload') {
       if (GM.A && GM.A.extSrc) GM.A.stopExternal();
       P.phase = 'card';
       P.cardAt = performance.now();
@@ -175,7 +184,12 @@
     let cur = { key: null, a: 0 };
     for (const e of evs) {
       if (e.t > t) break;
-      if (e.kind === 'draw') { if (e.key) { cur.key = e.key; cur.a = 0; } }
+      if (e.kind === 'draw') {
+        // v0.57: a repeated DRAW of the SAME slide (the script restates it
+        // before every subtitle) must NOT restart the fade — resetting the
+        // alpha blacked the slide out for the rest of the section
+        if (e.key && cur.key !== e.key) { cur.key = e.key; cur.a = 0; }
+      }
       else if (e.kind === 'ftc') cur.a = Math.min(1, (t - e.t) / (e.dur || 0.001));
       else if (e.kind === 'ftb') {
         const k = e.dur ? (t - e.t) / e.dur : 1;
@@ -185,7 +199,28 @@
     return cur;
   }
 
+  // v0.57: DOUBLE-BUFFERED render — the scene (bg + slide + subtitles +
+  // hint) composes fully into an offscreen canvas, then blits in ONE
+  // operation. Never an intermediate cleared/blank frame on screen, even
+  // mid-fade on a slide transition.
+  P.buf = null; P.bufCtx = null;
+  function bufCtx() {
+    if (!P.buf || P.buf.width !== GM.VW || P.buf.height !== GM.VH) {
+      P.buf = document.createElement('canvas');
+      P.buf.width = GM.VW; P.buf.height = GM.VH;
+      P.bufCtx = P.buf.getContext('2d');
+    }
+    return P.bufCtx;
+  }
+
   P.draw = (g, now) => {
+    const b = bufCtx();
+    drawScene(b, now);
+    g.clearRect(0, 0, GM.VW, GM.VH);
+    g.drawImage(P.buf, 0, 0);
+  };
+
+  function drawScene(g, now) {
     const tl = P.timeline, VW = GM.VW, VH = GM.VH;
     g.fillStyle = '#000'; g.fillRect(0, 0, VW, VH);
     if (P.phase === 'card') { drawCard(g, now - P.cardAt); return; }
@@ -223,7 +258,7 @@
     g.textAlign = 'right';
     g.fillText('ESC / SPACE / click — skip anytime', VW - 8, VH - 6);
     g.textAlign = 'left';
-  };
+  }
 
   function drawCard(g, age) {
     g.globalAlpha = Math.min(1, age / 800);
